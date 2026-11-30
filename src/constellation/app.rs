@@ -399,6 +399,34 @@ impl Constellation {
         &self.room_list
     }
 
+    pub fn auth_flow(&self) -> super::AuthFlow {
+        self.auth_flow
+    }
+
+    pub fn is_registering(&self) -> bool {
+        self.is_registering
+    }
+
+    pub fn is_registering_mode(&self) -> bool {
+        self.is_registering_mode
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn sync_status(&self) -> &matrix::SyncStatus {
+        &self.sync_status
+    }
+
+    pub fn qr_check_code_input(&self) -> &str {
+        &self.qr_check_code_input
+    }
+
+    pub fn pending_oidc_callback(&self) -> Option<&crate::Url> {
+        self.pending_oidc_callback.as_ref()
+    }
+
     pub fn set_rooms_for_test(&mut self, rooms: Vec<matrix::RoomData>) {
         self.room_index.clear();
         for (i, room) in rooms.iter().enumerate() {
