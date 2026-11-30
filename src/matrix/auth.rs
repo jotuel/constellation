@@ -2,9 +2,14 @@ use secrecy::ExposeSecret;
 
 use super::*;
 
-#[cfg(test)]
-static TEST_SESSION_STORAGE: std::sync::LazyLock<parking_lot::Mutex<Option<Vec<u8>>>> =
-    std::sync::LazyLock::new(|| parking_lot::Mutex::new(None));
+/// Process-local session store keyed by `data_dir`, used whenever keyring
+/// access is bypassed (unit tests, `MatrixEngine::new_for_testing`, or
+/// `CONSTELLATION_IN_MEMORY_KEYRING=1`). Keying by `data_dir` isolates
+/// parallel tests while allowing session-restore round-trips that reopen the
+/// same `data_dir`.
+static IN_MEMORY_SESSION_STORAGE: std::sync::LazyLock<
+    parking_lot::Mutex<HashMap<PathBuf, Vec<u8>>>,
+> = std::sync::LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
 
 impl MatrixEngine {
     pub(crate) fn should_bypass_keyring() -> bool {
@@ -14,14 +19,17 @@ impl MatrixEngine {
         cfg!(test) || std::env::var("CONSTELLATION_IN_MEMORY_KEYRING").is_ok()
     }
 
-    async fn save_session_to_keyring(session_data: &SessionData) -> Result<()> {
+    async fn save_session_to_keyring(
+        data_dir: &std::path::Path,
+        bypass_keyring: bool,
+        session_data: &SessionData,
+    ) -> Result<()> {
         let secret = serde_json::to_vec(session_data)?;
 
-        if Self::should_bypass_keyring() {
-            #[cfg(test)]
-            {
-                *TEST_SESSION_STORAGE.lock() = Some(secret);
-            }
+        if bypass_keyring || Self::should_bypass_keyring() {
+            IN_MEMORY_SESSION_STORAGE
+                .lock()
+                .insert(data_dir.to_path_buf(), secret);
             return Ok(());
         }
 
@@ -58,6 +66,10 @@ impl MatrixEngine {
     pub(super) async fn spawn_session_change_handler(&self, client: Client) {
         let mut subscriber = client.subscribe_to_session_changes();
         let homeserver = client.homeserver().to_string();
+        let (data_dir, bypass_keyring) = {
+            let inner = self.inner.read().await;
+            (inner.data_dir.clone(), inner.bypass_keyring)
+        };
 
         let handle = tokio::spawn(async move {
             loop {
@@ -66,25 +78,32 @@ impl MatrixEngine {
                         SessionChange::TokensRefreshed => {
                             info!("Session tokens refreshed, updating keyring...");
 
-                            if let Some(session) = client.oauth().user_session() {
+                            if let Some(session) = client.oauth().full_session() {
                                 let session_data = SessionData {
                                     homeserver: homeserver.clone(),
-                                    user_id: session.meta.user_id.to_string(),
+                                    user_id: session.user.meta.user_id.to_string(),
                                     access_token: SecretString::from(
-                                        session.tokens.access_token.to_string(),
+                                        session.user.tokens.access_token.to_string(),
                                     ),
                                     refresh_token: session
+                                        .user
                                         .tokens
                                         .refresh_token
                                         .clone()
                                         .map(SecretString::from),
                                     id_token: None,
-                                    device_id: session.meta.device_id.to_string(),
+                                    device_id: session.user.meta.device_id.to_string(),
                                     is_oidc: true,
-                                    client_id: client.oauth().client_id().map(|id| id.to_string()),
+                                    client_id: Some(session.client_id.to_string()),
                                 };
 
-                                if let Err(e) = Self::save_session_to_keyring(&session_data).await {
+                                if let Err(e) = Self::save_session_to_keyring(
+                                    &data_dir,
+                                    bypass_keyring,
+                                    &session_data,
+                                )
+                                .await
+                                {
                                     error!("Failed to update session in keyring: {}", e);
                                 } else {
                                     info!("Successfully updated session in keyring.");
@@ -107,7 +126,13 @@ impl MatrixEngine {
                                     client_id: None,
                                 };
 
-                                if let Err(e) = Self::save_session_to_keyring(&session_data).await {
+                                if let Err(e) = Self::save_session_to_keyring(
+                                    &data_dir,
+                                    bypass_keyring,
+                                    &session_data,
+                                )
+                                .await
+                                {
                                     error!("Failed to update session in keyring: {}", e);
                                 } else {
                                     info!("Successfully updated session in keyring.");
@@ -143,7 +168,7 @@ impl MatrixEngine {
     pub async fn register(&self, homeserver: &str, username: &str, password: &str) -> Result<()> {
         let homeserver_url = sanitize_homeserver_url(homeserver);
 
-        let client = {
+        let (client, data_dir, bypass_keyring) = {
             let mut inner = self.inner.write().await;
             if let Some(handle) = inner.sync_handle.take() {
                 handle.abort();
@@ -152,23 +177,52 @@ impl MatrixEngine {
                 handle.abort();
             }
             let data_dir = inner.data_dir.clone();
+            let bypass_keyring = inner.bypass_keyring;
             Self::reset_store(&data_dir).await;
-            let new_client = Self::setup_client(data_dir, &homeserver_url, None).await?;
+            let new_client =
+                Self::setup_client(data_dir.clone(), &homeserver_url, None, bypass_keyring).await?;
             inner.client = new_client.clone();
-            new_client
+            (new_client, data_dir, bypass_keyring)
         };
 
         use matrix_sdk::ruma::api::client::account::register::v3::Request as RegisterRequest;
-        let mut request = RegisterRequest::new();
-        request.username = Some(username.to_string());
-        request.password = Some(password.to_string());
-        request.initial_device_display_name = Some("Constellation Matrix Client".to_string());
+        use matrix_sdk::ruma::api::client::uiaa::{AuthData, AuthType, Dummy};
 
-        client
-            .matrix_auth()
-            .register(request)
-            .await
-            .context("Failed to register")?;
+        let make_request = |auth: Option<AuthData>| {
+            let mut request = RegisterRequest::new();
+            request.username = Some(username.to_string());
+            request.password = Some(password.to_string());
+            request.initial_device_display_name = Some("Constellation Matrix Client".to_string());
+            request.auth = auth;
+            request
+        };
+
+        if let Err(err) = client.matrix_auth().register(make_request(None)).await {
+            // Most Matrix homeservers (including Synapse) require a UIAA
+            // round-trip even for open registration: the initial request
+            // returns 401 with `flows: [{ stages: ["m.login.dummy"] }]` and a
+            // session token. Complete the dummy stage automatically when
+            // offered; otherwise surface the original error.
+            let dummy_session = err.as_uiaa_response().and_then(|uiaa| {
+                let supports_dummy = uiaa
+                    .flows
+                    .iter()
+                    .any(|flow| flow.stages.as_slice() == [AuthType::Dummy]);
+                supports_dummy.then(|| uiaa.session.clone())
+            });
+
+            if let Some(session) = dummy_session {
+                let mut dummy = Dummy::new();
+                dummy.session = session;
+                client
+                    .matrix_auth()
+                    .register(make_request(Some(AuthData::Dummy(dummy))))
+                    .await
+                    .context("Failed to register")?;
+            } else {
+                return Err(err).context("Failed to register");
+            }
+        }
 
         let sync_service: Arc<SyncService> =
             Arc::new(SyncService::builder(client.clone()).build().await?);
@@ -187,7 +241,7 @@ impl MatrixEngine {
                 client_id: None,
             };
 
-            Self::save_session_to_keyring(&session_data).await?;
+            Self::save_session_to_keyring(&data_dir, bypass_keyring, &session_data).await?;
         }
 
         self.setup_event_handlers(&client);
@@ -211,7 +265,7 @@ impl MatrixEngine {
     pub async fn login(&self, homeserver: &str, username: &str, password: &str) -> Result<()> {
         let homeserver_url = sanitize_homeserver_url(homeserver);
 
-        let client = {
+        let (client, data_dir, bypass_keyring) = {
             let mut inner = self.inner.write().await;
             if let Some(handle) = inner.sync_handle.take() {
                 handle.abort();
@@ -220,12 +274,14 @@ impl MatrixEngine {
                 handle.abort();
             }
             let data_dir = inner.data_dir.clone();
+            let bypass_keyring = inner.bypass_keyring;
             // Fresh login → drop any stale Olm account from a previous session
             // so matrix-sdk can create a new device identity cleanly.
             Self::reset_store(&data_dir).await;
-            let new_client = Self::setup_client(data_dir, &homeserver_url, None).await?;
+            let new_client =
+                Self::setup_client(data_dir.clone(), &homeserver_url, None, bypass_keyring).await?;
             inner.client = new_client.clone();
-            new_client
+            (new_client, data_dir, bypass_keyring)
         };
 
         client
@@ -253,7 +309,7 @@ impl MatrixEngine {
                 client_id: None,
             };
 
-            Self::save_session_to_keyring(&session_data).await?;
+            Self::save_session_to_keyring(&data_dir, bypass_keyring, &session_data).await?;
         }
 
         self.setup_event_handlers(&client);
@@ -274,16 +330,12 @@ impl MatrixEngine {
         Ok(())
     }
 
-    async fn load_session_secret() -> Option<Vec<u8>> {
-        if Self::should_bypass_keyring() {
-            #[cfg(test)]
-            {
-                return TEST_SESSION_STORAGE.lock().clone();
-            }
-            #[cfg(not(test))]
-            {
-                return None;
-            }
+    async fn load_session_secret(
+        data_dir: &std::path::Path,
+        bypass_keyring: bool,
+    ) -> Option<Vec<u8>> {
+        if bypass_keyring || Self::should_bypass_keyring() {
+            return IN_MEMORY_SESSION_STORAGE.lock().get(data_dir).cloned();
         }
 
         let keyring = match Keyring::new().await {
@@ -400,14 +452,18 @@ impl MatrixEngine {
     }
 
     pub async fn restore_session(&self) -> Result<bool> {
-        let Some(secret) = Self::load_session_secret().await else {
+        let (data_dir, bypass_keyring) = {
+            let inner = self.inner.read().await;
+            (inner.data_dir.clone(), inner.bypass_keyring)
+        };
+        let Some(secret) = Self::load_session_secret(&data_dir, bypass_keyring).await else {
             return Ok(false);
         };
 
         let session_data: SessionData = serde_json::from_slice(&secret)?;
 
-        let data_dir = self.inner.read().await.data_dir.clone();
-        let client = Self::setup_client(data_dir, &session_data.homeserver, None).await?;
+        let client =
+            Self::setup_client(data_dir, &session_data.homeserver, None, bypass_keyring).await?;
 
         Self::restore_client_session(&client, session_data).await?;
 
@@ -433,41 +489,45 @@ impl MatrixEngine {
     }
 
     pub async fn logout(&self) -> Result<()> {
-        if Self::should_bypass_keyring() {
-            #[cfg(test)]
-            {
-                *TEST_SESSION_STORAGE.lock() = None;
-            }
-        }
-
-        let keyring = match Keyring::new().await {
-            Ok(k) => k,
-            Err(e) => {
-                tracing::warn!("Failed to initialize Keyring for logout: {}.", e);
-                return Ok(());
-            }
+        let (data_dir, bypass_keyring) = {
+            let inner = self.inner.read().await;
+            (inner.data_dir.clone(), inner.bypass_keyring)
         };
 
-        let mut session_attributes = HashMap::new();
-        session_attributes.insert("app_id", "fi.joonastuomi.Constellation");
-        session_attributes.insert("type", "matrix-session");
+        if bypass_keyring || Self::should_bypass_keyring() {
+            IN_MEMORY_SESSION_STORAGE.lock().remove(&data_dir);
+        } else {
+            match Keyring::new().await {
+                Ok(keyring) => {
+                    let mut session_attributes = HashMap::new();
+                    session_attributes.insert("app_id", "fi.joonastuomi.Constellation");
+                    session_attributes.insert("type", "matrix-session");
 
-        if let Ok(items) = keyring.search_items(&session_attributes).await {
-            let futures = items.iter().map(|item| item.delete());
-            let _ = futures::future::join_all(futures).await;
-        }
+                    if let Ok(items) = keyring.search_items(&session_attributes).await {
+                        let futures = items.iter().map(|item| item.delete());
+                        let _ = futures::future::join_all(futures).await;
+                    }
 
-        let mut pass_attributes = HashMap::new();
-        pass_attributes.insert("app_id", "fi.joonastuomi.Constellation");
-        pass_attributes.insert("type", "store-passphrase");
+                    let mut pass_attributes = HashMap::new();
+                    pass_attributes.insert("app_id", "fi.joonastuomi.Constellation");
+                    pass_attributes.insert("type", "store-passphrase");
 
-        if let Ok(items) = keyring.search_items(&pass_attributes).await {
-            let futures = items.iter().map(|item| item.delete());
-            let _ = futures::future::join_all(futures).await;
+                    if let Ok(items) = keyring.search_items(&pass_attributes).await {
+                        let futures = items.iter().map(|item| item.delete());
+                        let _ = futures::future::join_all(futures).await;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to initialize Keyring for logout: {}.", e);
+                }
+            }
         }
 
         let mut inner = self.inner.write().await;
         if let Some(handle) = inner.sync_handle.take() {
+            handle.abort();
+        }
+        if let Some(handle) = inner.session_change_handle.take() {
             handle.abort();
         }
         if let Some(sync_service) = inner.sync_service.take() {
@@ -480,8 +540,11 @@ impl MatrixEngine {
         inner.active_threads_cache.clear();
         inner.space_hierarchy = SpaceHierarchy::new();
 
-        // Try logging out properly from Matrix
-        if inner.client.oauth().user_session().is_some() {
+        // Try logging out properly from Matrix.
+        // Note: `client.oauth().user_session()` returns `Some` even for legacy
+        // Matrix auth sessions; `full_session()` distinguishes true OAuth 2.0
+        // sessions from legacy password/register sessions.
+        if inner.client.oauth().full_session().is_some() {
             let _ = inner.client.oauth().logout().await;
         } else {
             let _ = inner.client.matrix_auth().logout().await;
@@ -505,8 +568,10 @@ impl MatrixEngine {
                 handle.abort();
             }
             let data_dir = inner.data_dir.clone();
+            let bypass_keyring = inner.bypass_keyring;
             Self::reset_store(&data_dir).await;
-            let new_client = Self::setup_client(data_dir, &homeserver_url, None).await?;
+            let new_client =
+                Self::setup_client(data_dir, &homeserver_url, None, bypass_keyring).await?;
             inner.client = new_client.clone();
             new_client
         };
@@ -566,6 +631,11 @@ impl MatrixEngine {
             .context("OAuth login finished but client has no user id")?
             .to_string();
 
+        let (data_dir, bypass_keyring) = {
+            let inner = self.inner.read().await;
+            (inner.data_dir.clone(), inner.bypass_keyring)
+        };
+
         // Save session to oo7
         if let Some(session) = client.oauth().user_session() {
             let session_data = SessionData {
@@ -579,7 +649,7 @@ impl MatrixEngine {
                 client_id: client.oauth().client_id().map(|id| id.to_string()),
             };
 
-            Self::save_session_to_keyring(&session_data).await?;
+            Self::save_session_to_keyring(&data_dir, bypass_keyring, &session_data).await?;
         }
 
         let mut inner = self.inner.write().await;
@@ -615,8 +685,10 @@ impl MatrixEngine {
                 handle.abort();
             }
             let data_dir = inner.data_dir.clone();
+            let bypass_keyring = inner.bypass_keyring;
             Self::reset_store(&data_dir).await;
-            let new_client = Self::setup_client(data_dir, &homeserver_url, None).await?;
+            let new_client =
+                Self::setup_client(data_dir, &homeserver_url, None, bypass_keyring).await?;
             inner.client = new_client.clone();
             new_client
         };
@@ -630,6 +702,11 @@ impl MatrixEngine {
         let tx_result = tx.clone();
 
         let handle = tokio::spawn(async move {
+            enum QrTaskAbort {
+                Login(matrix_sdk::authentication::oauth::qrcode::QRCodeLoginError),
+                Cancelled,
+            }
+
             // `login` borrows `oauth` which borrows `client`, so both must
             // outlive the login future. Keep them on this task's stack.
             let oauth = client.oauth();
@@ -638,29 +715,33 @@ impl MatrixEngine {
                 .generate();
             let mut progress = login.subscribe_to_progress();
 
-            // Forward SDK progress to the UI until the stream ends.
-            while let Some(state) = progress.next().await {
-                if let Some(mapped) = QrLoginProgress::from_sdk(state)
-                    && tx.send(mapped).is_err()
-                {
-                    // Receiver dropped (UI cancelled); stop forwarding.
-                    break;
+            // Drive `login` and forward SDK progress concurrently: `login` is
+            // lazy and won't emit progress updates until polled. When `login`
+            // finishes, its future (and the underlying `SharedObservable`) is
+            // dropped immediately, closing `progress` cleanly.
+            let login_fut = async move { login.await.map_err(QrTaskAbort::Login) };
+            let progress_fut = async {
+                while let Some(state) = progress.next().await {
+                    if let Some(mapped) = QrLoginProgress::from_sdk(state)
+                        && tx.send(mapped).is_err()
+                    {
+                        // Receiver dropped (UI cancelled); abort login cleanly.
+                        return Err(QrTaskAbort::Cancelled);
+                    }
                 }
-            }
+                Ok(())
+            };
 
-            // Drive the login future to completion. On success the SDK has
-            // already finished the OAuth login + E2EE secret import; we just
-            // wire up the sync service / keyring and start sliding sync.
-            let result = login.await;
-            let finished = match result {
-                Ok(()) => match engine.finalize_oauth_login(client).await {
+            let finished = match tokio::try_join!(login_fut, progress_fut) {
+                Ok(((), ())) => match engine.finalize_oauth_login(client).await {
                     Ok(user_id) => match engine.start_sync().await {
                         Ok(()) => QrLoginProgress::Finished(Ok(user_id)),
                         Err(e) => QrLoginProgress::Finished(Err(e.to_string())),
                     },
                     Err(e) => QrLoginProgress::Finished(Err(e.to_string())),
                 },
-                Err(e) => QrLoginProgress::Finished(Err(e.to_string())),
+                Err(QrTaskAbort::Login(e)) => QrLoginProgress::Finished(Err(e.to_string())),
+                Err(QrTaskAbort::Cancelled) => return,
             };
             let _ = tx_result.send(finished);
         });
@@ -683,8 +764,13 @@ impl MatrixEngine {
         inner.oidc_client = None;
     }
 
+    #[cfg(test)]
     pub(crate) async fn get_or_create_store_passphrase() -> Result<String> {
-        if Self::should_bypass_keyring() {
+        Self::get_or_create_store_passphrase_with_bypass(Self::should_bypass_keyring()).await
+    }
+
+    async fn get_or_create_store_passphrase_with_bypass(bypass_keyring: bool) -> Result<String> {
+        if bypass_keyring || Self::should_bypass_keyring() {
             return Ok(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
             );
@@ -775,6 +861,7 @@ impl MatrixEngine {
         data_dir: PathBuf,
         homeserver_url: &str,
         passphrase_override: Option<String>,
+        bypass_keyring: bool,
     ) -> Result<Client> {
         let store_path = data_dir.join("matrix-store");
         let search_index_path = data_dir.join("search-index");
@@ -796,7 +883,7 @@ impl MatrixEngine {
 
         let passphrase = match passphrase_override {
             Some(p) => p,
-            None => Self::get_or_create_store_passphrase().await?,
+            None => Self::get_or_create_store_passphrase_with_bypass(bypass_keyring).await?,
         };
 
         let mut key_mismatch = false;

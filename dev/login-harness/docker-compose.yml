@@ -1,0 +1,70 @@
+# Local Matrix homeserver harness for testing all Constellation login flows:
+#   - synapse-legacy (http://localhost:8008) -> Password login & Registration
+#   - synapse-mas    (http://localhost:8009) + mas (http://localhost:8080)
+#       -> OIDC / OAuth 2.0 (RFC 7591 dynamic registration) & MSC4108 QR login
+#
+# Use `./dev/login-harness/harness.sh up` to bootstrap keys/configs, start the
+# containers, wait for readiness, and seed test accounts.
+
+services:
+  synapse-legacy:
+    image: ghcr.io/element-hq/synapse:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8008:8008"
+    volumes:
+      - ./generated/synapse-legacy:/data
+      - ./synapse-legacy.yaml:/data/homeserver.yaml:ro
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      UID: "${HARNESS_UID:-1000}"
+      GID: "${HARNESS_GID:-1000}"
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mas
+      POSTGRES_PASSWORD: mas_dev_password
+      POSTGRES_DB: mas
+    volumes:
+      - mas_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mas -d mas"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mas:
+    image: ghcr.io/element-hq/matrix-authentication-service:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./generated/mas/base.yaml:/etc/mas/base.yaml:ro
+      - ./mas-overlay.yaml:/etc/mas/overlay.yaml:ro
+    command:
+      - server
+      - --config=/etc/mas/base.yaml
+      - --config=/etc/mas/overlay.yaml
+
+  synapse-mas:
+    image: ghcr.io/element-hq/synapse:latest
+    restart: unless-stopped
+    depends_on:
+      - mas
+    ports:
+      - "127.0.0.1:8009:8009"
+    volumes:
+      - ./generated/synapse-mas:/data
+      - ./synapse-mas.yaml:/data/homeserver.yaml:ro
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+      UID: "${HARNESS_UID:-1000}"
+      GID: "${HARNESS_GID:-1000}"
+
+volumes:
+  mas_pg_data:
