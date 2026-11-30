@@ -56,56 +56,109 @@ impl Constellation {
     pub(in crate::constellation) fn sync_subscription(
         &self,
         matrix: &matrix::MatrixEngine,
+        session_generation: u64,
     ) -> Subscription<Message> {
-        Subscription::run_with(MatrixEngineWrapper(matrix.clone()), |wrapper| {
-            let engine = wrapper.0.clone();
-            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        Subscription::run_with(
+            (MatrixEngineWrapper(matrix.clone()), session_generation),
+            |(wrapper, _session_generation)| {
+                let engine = wrapper.0.clone();
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 
-            let tx_status = tx.clone();
-            let engine_status = engine.clone();
-            tokio::spawn(async move {
-                let sync_service = engine_status.wait_for_sync_service().await;
+                let tx_status = tx.clone();
+                let engine_status = engine.clone();
+                tokio::spawn(async move {
+                    let mut unsupported_rx = engine_status.subscribe_sliding_sync_unsupported();
+                    let sync_service = tokio::select! {
+                        _ = tx_status.closed() => return,
+                        s = engine_status.wait_for_sync_service() => s,
+                    };
 
-                let mut status_stream = sync_service.state();
-                while let Some(status) = status_stream.next().await {
-                    let sync_status = match status {
-                            SyncServiceState::Idle => matrix::SyncStatus::Connected,
-                            SyncServiceState::Running => matrix::SyncStatus::Syncing,
-                            SyncServiceState::Terminated => matrix::SyncStatus::Disconnected,
-                            SyncServiceState::Offline => matrix::SyncStatus::Disconnected,
-                            SyncServiceState::Error(_) => {
-                                matrix::SyncStatus::Error("Sync error encountered. This may be due to missing server support for Sliding Sync (MSC4186) or network issues.".to_string())
+                    if *unsupported_rx.borrow_and_update() {
+                        let _ = tx_status.send(Message::Matrix(
+                            matrix::MatrixEvent::SyncStatusChanged(
+                                matrix::SyncStatus::MissingSlidingSyncSupport,
+                            ),
+                        ));
+                    }
+
+                    let mut status_stream = sync_service.state();
+                    loop {
+                        tokio::select! {
+                            _ = tx_status.closed() => break,
+                            status = status_stream.next() => {
+                                let Some(status) = status else { break; };
+                                if *unsupported_rx.borrow() {
+                                    continue;
+                                }
+                                let sync_status = match status {
+                                    SyncServiceState::Idle => matrix::SyncStatus::Connected,
+                                    SyncServiceState::Running => matrix::SyncStatus::Syncing,
+                                    SyncServiceState::Terminated => matrix::SyncStatus::Disconnected,
+                                    SyncServiceState::Offline => matrix::SyncStatus::Disconnected,
+                                    SyncServiceState::Error(_) => {
+                                        matrix::SyncStatus::Error("Sync error encountered. This may be due to missing server support for Sliding Sync (MSC4186) or network issues.".to_string())
+                                    }
+                                };
+                                if tx_status.send(Message::Matrix(
+                                    matrix::MatrixEvent::SyncStatusChanged(sync_status),
+                                )).is_err() {
+                                    break;
+                                }
                             }
-                        };
-                    let _ = tx_status.send(Message::Matrix(
-                        matrix::MatrixEvent::SyncStatusChanged(sync_status),
+                            changed = unsupported_rx.changed() => {
+                                match changed {
+                                    Ok(()) => {
+                                        if *unsupported_rx.borrow_and_update()
+                                            && tx_status.send(Message::Matrix(
+                                                matrix::MatrixEvent::SyncStatusChanged(
+                                                    matrix::SyncStatus::MissingSlidingSyncSupport,
+                                                ),
+                                            )).is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                    }
+                });
+
+                let tx_indicator = tx.clone();
+                let engine_indicator = engine.clone();
+                tokio::spawn(async move {
+                    let room_list_service = tokio::select! {
+                        _ = tx_indicator.closed() => return,
+                        r = engine_indicator.wait_for_room_list_service() => r,
+                    };
+
+                    let mut indicator_stream = Box::pin(room_list_service.sync_indicator(
+                        std::time::Duration::from_millis(500),
+                        std::time::Duration::from_millis(500),
                     ));
-                }
-            });
+                    use cosmic::iced::futures::StreamExt;
+                    loop {
+                        tokio::select! {
+                            _ = tx_indicator.closed() => break,
+                            indicator = indicator_stream.next() => {
+                                let Some(indicator) = indicator else { break; };
+                                let show = indicator == matrix_sdk_ui::room_list_service::SyncIndicator::Show;
+                                if tx_indicator.send(Message::Matrix(
+                                    matrix::MatrixEvent::SyncIndicatorChanged(show),
+                                )).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
 
-            let tx_indicator = tx.clone();
-            let engine_indicator = engine.clone();
-            tokio::spawn(async move {
-                let room_list_service = engine_indicator.wait_for_room_list_service().await;
-
-                let mut indicator_stream = Box::pin(room_list_service.sync_indicator(
-                    std::time::Duration::from_millis(500),
-                    std::time::Duration::from_millis(500),
-                ));
-                use cosmic::iced::futures::StreamExt;
-                while let Some(indicator) = indicator_stream.next().await {
-                    let show = indicator == matrix_sdk_ui::room_list_service::SyncIndicator::Show;
-                    let _ = tx_indicator.send(Message::Matrix(
-                        matrix::MatrixEvent::SyncIndicatorChanged(show),
-                    ));
-                }
-            });
-
-            let tx_ignored = tx.clone();
-            let engine_ignored = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_ignored.client().await;
-                client.add_event_handler(
+                let tx_ignored = tx.clone();
+                let engine_ignored = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_ignored.client().await;
+                    client.add_event_handler(
                     move |ev: matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEvent| {
                         let tx = tx_ignored.clone();
                         async move {
@@ -116,38 +169,38 @@ impl Constellation {
                         }
                     },
                 );
-            });
+                });
 
-            let tx_calls = tx.clone();
-            let engine_calls = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_calls.client().await;
-                client.add_event_handler(
-                    move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
-                        matrix_sdk::ruma::events::call::member::CallMemberEventContent,
-                    >,
-                          room: matrix_sdk::Room| {
-                        let tx = tx_calls.clone();
-                        let engine = engine_calls.clone();
-                        async move {
-                            let room_id = room.room_id().to_string();
-                            let participants = engine.get_call_participants(&room_id).await;
-                            let _ = tx.send(Message::Matrix(
-                                matrix::MatrixEvent::CallParticipantsChanged {
-                                    room_id,
-                                    participants,
-                                },
-                            ));
-                        }
-                    },
-                );
-            });
-            let tx_verification = tx.clone();
-            let engine_verification = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_verification.client().await;
-                let tx_to_device = tx_verification.clone();
-                client.add_event_handler(
+                let tx_calls = tx.clone();
+                let engine_calls = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_calls.client().await;
+                    client.add_event_handler(
+                        move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
+                            matrix_sdk::ruma::events::call::member::CallMemberEventContent,
+                        >,
+                              room: matrix_sdk::Room| {
+                            let tx = tx_calls.clone();
+                            let engine = engine_calls.clone();
+                            async move {
+                                let room_id = room.room_id().to_string();
+                                let participants = engine.get_call_participants(&room_id).await;
+                                let _ = tx.send(Message::Matrix(
+                                    matrix::MatrixEvent::CallParticipantsChanged {
+                                        room_id,
+                                        participants,
+                                    },
+                                ));
+                            }
+                        },
+                    );
+                });
+                let tx_verification = tx.clone();
+                let engine_verification = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_verification.client().await;
+                    let tx_to_device = tx_verification.clone();
+                    client.add_event_handler(
                     move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent,
                           client: matrix_sdk::Client| {
                         let tx = tx_to_device.clone();
@@ -174,8 +227,8 @@ impl Constellation {
                     },
                 );
 
-                let tx_room = tx_verification.clone();
-                client.add_event_handler(
+                    let tx_room = tx_verification.clone();
+                    client.add_event_handler(
                     move |ev: matrix_sdk::ruma::events::room::message::SyncRoomMessageEvent,
                           room: matrix_sdk::Room| {
                         let tx = tx_room.clone();
@@ -206,207 +259,231 @@ impl Constellation {
                         }
                     },
                 );
-            });
-            let tx_verify_session = tx.clone();
-            let engine_verify_session = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_verify_session.client().await;
-                for attempt in 0..4 {
-                    tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt + 1))).await;
-                    if let Ok(Some(own_device)) = client.encryption().get_own_device().await {
-                        if own_device.is_cross_signed_by_owner() {
-                            break;
-                        }
-                        if let Ok(true) = client.encryption().has_devices_to_verify_against().await
-                        {
-                            let mut target_device_id = None;
-                            if let Some(user_id) = client.user_id()
-                                && let Ok(user_devices) =
-                                    client.encryption().get_user_devices(user_id).await
+                });
+                let tx_verify_session = tx.clone();
+                let engine_verify_session = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_verify_session.client().await;
+                    for attempt in 0..4 {
+                        tokio::time::sleep(std::time::Duration::from_millis(500 * (attempt + 1)))
+                            .await;
+                        if let Ok(Some(own_device)) = client.encryption().get_own_device().await {
+                            if own_device.is_cross_signed_by_owner() {
+                                break;
+                            }
+                            if let Ok(true) =
+                                client.encryption().has_devices_to_verify_against().await
                             {
-                                for dev in user_devices.devices() {
-                                    if dev.device_id() != own_device.device_id()
-                                        && dev.is_verified()
-                                    {
-                                        target_device_id =
-                                            Some(std::sync::Arc::from(dev.device_id().as_str()));
-                                        break;
+                                let mut target_device_id = None;
+                                if let Some(user_id) = client.user_id()
+                                    && let Ok(user_devices) =
+                                        client.encryption().get_user_devices(user_id).await
+                                {
+                                    for dev in user_devices.devices() {
+                                        if dev.device_id() != own_device.device_id()
+                                            && dev.is_verified()
+                                        {
+                                            target_device_id = Some(std::sync::Arc::from(
+                                                dev.device_id().as_str(),
+                                            ));
+                                            break;
+                                        }
+                                    }
+                                }
+                                let _ = tx_verify_session
+                                    .send(Message::SessionVerificationNeeded(target_device_id));
+                                break;
+                            }
+                        }
+                    }
+                });
+
+                let tx_identities = tx.clone();
+                let engine_identities = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_identities.client().await;
+                    if let Ok(mut stream) = client.encryption().user_identities_stream().await {
+                        use cosmic::iced::futures::StreamExt;
+                        loop {
+                            tokio::select! {
+                                _ = tx_identities.closed() => break,
+                                updates = stream.next() => {
+                                    let Some(updates) = updates else { break; };
+                                    for (user_id, identity) in updates.changed.into_iter().chain(updates.new) {
+                                        if identity.has_verification_violation() {
+                                            tracing::warn!(
+                                                "Identity verification violation detected for user: {user_id}"
+                                            );
+                                            if tx_identities.send(Message::IdentityViolationDetected(user_id)).is_err() {
+                                                return;
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            let _ = tx_verify_session
-                                .send(Message::SessionVerificationNeeded(target_device_id));
-                            break;
                         }
                     }
-                }
-            });
+                });
 
-            let tx_identities = tx.clone();
-            let engine_identities = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_identities.client().await;
-                if let Ok(mut stream) = client.encryption().user_identities_stream().await {
+                let tx_hierarchy = tx.clone();
+                let engine_hierarchy = engine.clone();
+                tokio::spawn(async move {
+                    let client = engine_hierarchy.client().await;
+                    let tx_child = tx_hierarchy.clone();
+                    client.add_event_handler(
+                        move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
+                            matrix_sdk::ruma::events::space::child::SpaceChildEventContent,
+                        >,
+                              _room: matrix_sdk::Room| {
+                            let tx = tx_child.clone();
+                            async move {
+                                let _ = tx.send(Message::Matrix(
+                                    matrix::MatrixEvent::SpaceHierarchyChanged,
+                                ));
+                            }
+                        },
+                    );
+                    let tx_parent = tx_hierarchy.clone();
+                    client.add_event_handler(
+                        move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
+                            matrix_sdk::ruma::events::space::parent::SpaceParentEventContent,
+                        >,
+                              _room: matrix_sdk::Room| {
+                            let tx = tx_parent.clone();
+                            async move {
+                                let _ = tx.send(Message::Matrix(
+                                    matrix::MatrixEvent::SpaceHierarchyChanged,
+                                ));
+                            }
+                        },
+                    );
+                });
+
+                let tx_rooms = tx.clone();
+                let engine_rooms = engine.clone();
+                tokio::spawn(async move {
+                    let room_list_service = tokio::select! {
+                        _ = tx_rooms.closed() => return,
+                        r = engine_rooms.wait_for_room_list_service() => r,
+                    };
+                    let rooms = match room_list_service.all_rooms().await {
+                        Ok(rooms) => rooms,
+                        Err(_) => return,
+                    };
+                    let (stream, controller) = rooms.entries_with_dynamic_adapters(20);
+                    let controller = Arc::new(controller);
+                    engine_rooms
+                        .set_room_list_controller(controller.clone())
+                        .await;
+
+                    use matrix_sdk_ui::room_list_service::filters;
+                    controller.set_filter(Box::new(filters::new_filter_all(vec![])));
+
                     use cosmic::iced::futures::StreamExt;
-                    while let Some(updates) = stream.next().await {
-                        for (user_id, identity) in updates.changed.into_iter().chain(updates.new) {
-                            if identity.has_verification_violation() {
-                                tracing::warn!(
-                                    "Identity verification violation detected for user: {user_id}"
-                                );
-                                let _ =
-                                    tx_identities.send(Message::IdentityViolationDetected(user_id));
-                            }
-                        }
-                    }
-                }
-            });
-
-            let tx_hierarchy = tx.clone();
-            let engine_hierarchy = engine.clone();
-            tokio::spawn(async move {
-                let client = engine_hierarchy.client().await;
-                let tx_child = tx_hierarchy.clone();
-                client.add_event_handler(
-                    move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
-                        matrix_sdk::ruma::events::space::child::SpaceChildEventContent,
-                    >,
-                          _room: matrix_sdk::Room| {
-                        let tx = tx_child.clone();
-                        async move {
-                            let _ = tx
-                                .send(Message::Matrix(matrix::MatrixEvent::SpaceHierarchyChanged));
-                        }
-                    },
-                );
-                let tx_parent = tx_hierarchy.clone();
-                client.add_event_handler(
-                    move |_ev: matrix_sdk::ruma::events::SyncStateEvent<
-                        matrix_sdk::ruma::events::space::parent::SpaceParentEventContent,
-                    >,
-                          _room: matrix_sdk::Room| {
-                        let tx = tx_parent.clone();
-                        async move {
-                            let _ = tx
-                                .send(Message::Matrix(matrix::MatrixEvent::SpaceHierarchyChanged));
-                        }
-                    },
-                );
-            });
-
-            let tx_rooms = tx.clone();
-            let engine_rooms = engine.clone();
-            tokio::spawn(async move {
-                let room_list_service = engine_rooms.wait_for_room_list_service().await;
-                let rooms = match room_list_service.all_rooms().await {
-                    Ok(rooms) => rooms,
-                    Err(_) => return,
-                };
-                let (stream, controller) = rooms.entries_with_dynamic_adapters(20);
-                let controller = Arc::new(controller);
-                engine_rooms
-                    .set_room_list_controller(controller.clone())
-                    .await;
-
-                use matrix_sdk_ui::room_list_service::filters;
-                controller.set_filter(Box::new(filters::new_filter_all(vec![])));
-
-                use cosmic::iced::futures::StreamExt;
-                let mut stream = Box::pin(stream);
-                while let Some(diffs) = stream.next().await {
-                    for diff in diffs {
-                        let room_diff = match diff {
-                            eyeball_im::VectorDiff::Insert { index, value } => {
-                                get_room_data(&engine_rooms, value.room_id())
-                                    .await
-                                    .map(|data| eyeball_im::VectorDiff::Insert {
-                                        index,
-                                        value: data,
-                                    })
-                            }
-                            eyeball_im::VectorDiff::Remove { index } => {
-                                Some(eyeball_im::VectorDiff::Remove { index })
-                            }
-                            eyeball_im::VectorDiff::Set { index, value } => {
-                                get_room_data(&engine_rooms, value.room_id())
-                                    .await
-                                    .map(|data| eyeball_im::VectorDiff::Set { index, value: data })
-                            }
-                            eyeball_im::VectorDiff::Reset { values } => {
-                                use cosmic::iced::futures::StreamExt;
-                                let room_ids: Vec<_> =
-                                    values.iter().map(|v| v.room_id().to_owned()).collect();
-                                let futures = room_ids.into_iter().map(|room_id| {
-                                    let engine = engine_rooms.clone();
-                                    async move { get_room_data(&engine, &room_id).await }
-                                });
-                                let new_values: Vec<_> =
-                                    cosmic::iced::futures::stream::iter(futures)
-                                        .buffered(10)
-                                        .collect::<Vec<_>>()
-                                        .await
-                                        .into_iter()
-                                        .flatten()
-                                        .collect();
-                                Some(eyeball_im::VectorDiff::Reset {
-                                    values: new_values.into(),
-                                })
-                            }
-                            eyeball_im::VectorDiff::Append { values } => {
-                                use cosmic::iced::futures::StreamExt;
-                                let room_ids: Vec<_> =
-                                    values.iter().map(|v| v.room_id().to_owned()).collect();
-                                let futures = room_ids.into_iter().map(|room_id| {
-                                    let engine = engine_rooms.clone();
-                                    async move { get_room_data(&engine, &room_id).await }
-                                });
-                                let new_values: Vec<_> =
-                                    cosmic::iced::futures::stream::iter(futures)
-                                        .buffered(10)
-                                        .collect::<Vec<_>>()
-                                        .await
-                                        .into_iter()
-                                        .flatten()
-                                        .collect();
-                                Some(eyeball_im::VectorDiff::Append {
-                                    values: new_values.into(),
-                                })
-                            }
-                            eyeball_im::VectorDiff::Truncate { length } => {
-                                Some(eyeball_im::VectorDiff::Truncate { length })
-                            }
-                            eyeball_im::VectorDiff::PushBack { value } => {
-                                get_room_data(&engine_rooms, value.room_id())
-                                    .await
-                                    .map(|data| eyeball_im::VectorDiff::PushBack { value: data })
-                            }
-                            eyeball_im::VectorDiff::PushFront { value } => {
-                                get_room_data(&engine_rooms, value.room_id())
-                                    .await
-                                    .map(|data| eyeball_im::VectorDiff::PushFront { value: data })
-                            }
-                            eyeball_im::VectorDiff::PopBack => {
-                                Some(eyeball_im::VectorDiff::PopBack)
-                            }
-                            eyeball_im::VectorDiff::PopFront => {
-                                Some(eyeball_im::VectorDiff::PopFront)
-                            }
-                            eyeball_im::VectorDiff::Clear => Some(eyeball_im::VectorDiff::Clear),
+                    let mut stream = Box::pin(stream);
+                    loop {
+                        let diffs = tokio::select! {
+                            _ = tx_rooms.closed() => break,
+                            next = stream.next() => match next {
+                                Some(d) => d,
+                                None => break,
+                            },
                         };
+                        for diff in diffs {
+                            let room_diff = match diff {
+                                eyeball_im::VectorDiff::Insert { index, value } => {
+                                    engine_rooms.fetch_room_data(&value).await.ok().map(|data| {
+                                        eyeball_im::VectorDiff::Insert { index, value: data }
+                                    })
+                                }
+                                eyeball_im::VectorDiff::Remove { index } => {
+                                    Some(eyeball_im::VectorDiff::Remove { index })
+                                }
+                                eyeball_im::VectorDiff::Set { index, value } => {
+                                    engine_rooms.fetch_room_data(&value).await.ok().map(|data| {
+                                        eyeball_im::VectorDiff::Set { index, value: data }
+                                    })
+                                }
+                                eyeball_im::VectorDiff::Reset { values } => {
+                                    use cosmic::iced::futures::StreamExt;
+                                    let futures = values.into_iter().map(|item| {
+                                        let engine = engine_rooms.clone();
+                                        let room = item.into_inner();
+                                        async move { engine.fetch_room_data(&room).await.ok() }
+                                    });
+                                    let new_values: Vec<_> =
+                                        cosmic::iced::futures::stream::iter(futures)
+                                            .buffered(20)
+                                            .collect::<Vec<_>>()
+                                            .await
+                                            .into_iter()
+                                            .flatten()
+                                            .collect();
+                                    Some(eyeball_im::VectorDiff::Reset {
+                                        values: new_values.into(),
+                                    })
+                                }
+                                eyeball_im::VectorDiff::Append { values } => {
+                                    use cosmic::iced::futures::StreamExt;
+                                    let futures = values.into_iter().map(|item| {
+                                        let engine = engine_rooms.clone();
+                                        let room = item.into_inner();
+                                        async move { engine.fetch_room_data(&room).await.ok() }
+                                    });
+                                    let new_values: Vec<_> =
+                                        cosmic::iced::futures::stream::iter(futures)
+                                            .buffered(20)
+                                            .collect::<Vec<_>>()
+                                            .await
+                                            .into_iter()
+                                            .flatten()
+                                            .collect();
+                                    Some(eyeball_im::VectorDiff::Append {
+                                        values: new_values.into(),
+                                    })
+                                }
+                                eyeball_im::VectorDiff::Truncate { length } => {
+                                    Some(eyeball_im::VectorDiff::Truncate { length })
+                                }
+                                eyeball_im::VectorDiff::PushBack { value } => {
+                                    engine_rooms.fetch_room_data(&value).await.ok().map(|data| {
+                                        eyeball_im::VectorDiff::PushBack { value: data }
+                                    })
+                                }
+                                eyeball_im::VectorDiff::PushFront { value } => {
+                                    engine_rooms.fetch_room_data(&value).await.ok().map(|data| {
+                                        eyeball_im::VectorDiff::PushFront { value: data }
+                                    })
+                                }
+                                eyeball_im::VectorDiff::PopBack => {
+                                    Some(eyeball_im::VectorDiff::PopBack)
+                                }
+                                eyeball_im::VectorDiff::PopFront => {
+                                    Some(eyeball_im::VectorDiff::PopFront)
+                                }
+                                eyeball_im::VectorDiff::Clear => {
+                                    Some(eyeball_im::VectorDiff::Clear)
+                                }
+                            };
 
-                        if let Some(diff) = room_diff {
-                            let _ = tx_rooms.send(Message::Matrix(matrix::MatrixEvent::RoomDiff(
-                                Box::new(diff),
-                            )));
+                            if let Some(diff) = room_diff
+                                && tx_rooms
+                                    .send(Message::Matrix(matrix::MatrixEvent::RoomDiff(Box::new(
+                                        diff,
+                                    ))))
+                                    .is_err()
+                            {
+                                return;
+                            }
                         }
                     }
-                }
-            });
+                });
 
-            cosmic::iced::futures::stream::unfold(rx, |mut rx| async move {
-                rx.recv().await.map(|msg| (msg, rx))
-            })
-        })
+                cosmic::iced::futures::stream::unfold(rx, |mut rx| async move {
+                    rx.recv().await.map(|msg| (msg, rx))
+                })
+            },
+        )
     }
 
     pub(in crate::constellation) fn timeline_subscription(
@@ -624,6 +701,7 @@ impl Constellation {
     }
 }
 
+#[cfg(test)]
 pub(in crate::constellation) async fn get_room_data(
     engine: &matrix::MatrixEngine,
     room_id: &matrix_sdk::ruma::RoomId,

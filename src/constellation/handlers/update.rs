@@ -358,6 +358,7 @@ impl Constellation {
     fn handle_timeline_and_core_message(&mut self, message: Message) -> Task<Action<Message>> {
         match message {
             Message::EngineReady(res) => self.handle_engine_ready(res),
+            Message::StartupReady(res) => self.handle_startup_ready(res),
             Message::UserReady(user_id, sync_res) => self.handle_user_ready(user_id, sync_res),
             Message::Matrix(event) => self.handle_matrix_event(event),
             Message::MatrixThreadDiff(root_id, diff) => {

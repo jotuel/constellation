@@ -63,6 +63,7 @@ fn create_test_app() -> Constellation {
         is_registering_mode: false,
         is_registering: false,
         is_initializing: false,
+        session_generation: 0,
         is_sync_indicator_active: false,
         search_query: String::new(),
         is_search_active: false,

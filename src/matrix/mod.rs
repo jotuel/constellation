@@ -573,12 +573,23 @@ pub(crate) struct SessionData {
     client_id: Option<String>,
 }
 
+/// Outcome of the single-pass startup (`MatrixEngine::open_and_restore`).
+#[derive(Clone, Debug)]
+pub struct StartupResult {
+    pub engine: MatrixEngine,
+    pub user_id: Option<String>,
+    pub sync_res: Result<(), SyncError>,
+}
+
 #[derive(Clone, Debug)]
 pub struct MatrixEngine {
     inner: Arc<RwLock<MatrixEngineInner>>,
     /// Woken whenever the sync/room-list services are (re)installed, so
     /// subscription tasks can await readiness instead of polling.
     services_ready: Arc<tokio::sync::Notify>,
+    /// Set to `true` if a background supported-versions check discovers that
+    /// the homeserver does not support Sliding Sync (MSC4186 / Matrix v1.11+).
+    sliding_sync_unsupported: Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 pub type SearchEventsStream = std::pin::Pin<
@@ -761,10 +772,20 @@ impl MatrixEngine {
         client: Client,
         bypass_keyring: bool,
     ) -> Self {
+        Self::with_client_services(data_dir, client, bypass_keyring, None, None).await
+    }
+
+    pub(super) async fn with_client_services(
+        data_dir: PathBuf,
+        client: Client,
+        bypass_keyring: bool,
+        sync_service: Option<Arc<SyncService>>,
+        room_list_service: Option<Arc<RoomListService>>,
+    ) -> Self {
         let inner = MatrixEngineInner {
             client: client.clone(),
-            sync_service: None,
-            room_list_service: None,
+            sync_service,
+            room_list_service,
             room_list_controller: None,
             timelines: HashMap::new(),
             threaded_timelines: HashMap::new(),
@@ -783,13 +804,20 @@ impl MatrixEngine {
             active_search: None,
         };
 
+        let (sliding_sync_unsupported, _) = tokio::sync::watch::channel(false);
+
         let engine = Self {
             inner: Arc::new(RwLock::new(inner)),
             services_ready: Arc::new(tokio::sync::Notify::new()),
+            sliding_sync_unsupported: Arc::new(sliding_sync_unsupported),
         };
         engine.setup_event_handlers(&client);
         engine.spawn_session_change_handler(client).await;
         engine
+    }
+
+    pub fn subscribe_sliding_sync_unsupported(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.sliding_sync_unsupported.subscribe()
     }
 
     pub async fn data_dir(&self) -> PathBuf {

@@ -55,6 +55,7 @@ fn create_dummy_constellation() -> Constellation {
         is_registering: false,
         is_registering_mode: false,
         is_initializing: false,
+        session_generation: 0,
         is_sync_indicator_active: false,
         search_query: String::new(),
         is_search_active: false,
@@ -478,6 +479,81 @@ async fn test_handle_engine_ready_ok() {
 
     assert!(app.matrix.is_some());
     assert!(app.is_initializing);
+}
+
+#[tokio::test]
+async fn test_handle_startup_ready_restored_clears_initializing() {
+    let mut app = create_dummy_constellation();
+    app.is_initializing = true;
+    app.pending_link = Some("https://matrix.to/#/!room:example.com".to_string());
+
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let startup = crate::matrix::MatrixEngine::open_and_restore_with_bypass(
+        tmp_dir.path().to_path_buf(),
+        true,
+    )
+    .await
+    .unwrap();
+
+    let _task = app.handle_startup_ready(Ok(crate::matrix::StartupResult {
+        engine: startup.engine,
+        user_id: Some("@alice:example.com".to_string()),
+        sync_res: Ok(()),
+    }));
+
+    assert!(app.matrix.is_some());
+    assert_eq!(app.user_id.as_deref(), Some("@alice:example.com"));
+    assert!(!app.is_initializing);
+    assert!(app.pending_link.is_none());
+}
+
+#[test]
+fn test_handle_startup_ready_err_sets_error_and_clears_initializing() {
+    let mut app = create_dummy_constellation();
+    app.is_initializing = true;
+
+    let _task = app.handle_startup_ready(Err(matrix::SyncError::Generic("boom".to_string())));
+
+    assert!(!app.is_initializing);
+    assert!(app.error.is_some());
+}
+
+#[test]
+fn test_session_generation_advances_across_logout_and_login() {
+    let mut app = create_dummy_constellation();
+    let g0 = app.session_generation;
+
+    let _ = app.handle_user_ready(Some("@alice:example.com".to_string()), Ok(()));
+    let g1 = app.session_generation;
+    assert!(g1 > g0);
+
+    let _ = app.handle_logout_finished();
+    let g2 = app.session_generation;
+    assert!(g2 > g1);
+    assert!(app.user_id.is_none());
+
+    let _ = app.handle_login_finished(Ok("@alice:example.com".to_string()));
+    let g3 = app.session_generation;
+    assert!(g3 > g2);
+    assert_eq!(app.user_id.as_deref(), Some("@alice:example.com"));
+}
+
+#[test]
+fn test_logout_clears_filtered_room_indices_before_relogin_render() {
+    let mut app = create_dummy_constellation();
+    app.user_id = Some("@alice:example.com".to_string());
+    app.filtered_room_list = vec![0, 1, 8];
+    app.filtered_other_rooms = vec![0, 2];
+
+    let _ = app.handle_logout_finished();
+    assert!(app.room_list.is_empty());
+    assert!(app.filtered_room_list.is_empty());
+    assert!(app.other_rooms.is_empty());
+    assert!(app.filtered_other_rooms.is_empty());
+
+    let _ = app.handle_login_finished(Ok("@alice:example.com".to_string()));
+    // Must render without panicking even before the first RoomDiff arrives.
+    let _ = app.view_app();
 }
 
 #[test]

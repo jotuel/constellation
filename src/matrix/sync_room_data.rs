@@ -148,35 +148,37 @@ impl MatrixEngine {
         }
     }
 
+    fn read_space_hierarchy_for_room(
+        hierarchy: &SpaceHierarchy,
+        room_id: &RoomId,
+    ) -> (Option<String>, Option<String>, bool) {
+        let parent_id = hierarchy
+            .parents
+            .get(room_id)
+            .and_then(|parents| parents.iter().next());
+
+        let (order, suggested) = parent_id
+            .and_then(|p| hierarchy.children.get(p).and_then(|c| c.get(room_id)))
+            .map(|d| (d.order.clone(), d.suggested))
+            .unwrap_or((None, false));
+
+        (parent_id.map(|id| id.to_string()), order, suggested)
+    }
+
     async fn fetch_space_hierarchy_data(
         &self,
         room: &matrix_sdk::Room,
         is_space: bool,
     ) -> (Option<String>, Option<String>, bool) {
+        let room_id = room.room_id();
         if is_space {
             let mut inner = self.inner.write().await;
-            inner.space_hierarchy.add_space(room.room_id().to_owned());
+            inner.space_hierarchy.add_space(room_id.to_owned());
+            return Self::read_space_hierarchy_for_room(&inner.space_hierarchy, room_id);
         }
 
         let inner = self.inner.read().await;
-        let parent_id = inner
-            .space_hierarchy
-            .parents
-            .get(room.room_id())
-            .and_then(|parents| parents.iter().next());
-
-        let (order, suggested) = parent_id
-            .and_then(|p| {
-                inner
-                    .space_hierarchy
-                    .children
-                    .get(p)
-                    .and_then(|c| c.get(room.room_id()))
-            })
-            .map(|d| (d.order.clone(), d.suggested))
-            .unwrap_or((None, false));
-
-        (parent_id.map(|id| id.to_string()), order, suggested)
+        Self::read_space_hierarchy_for_room(&inner.space_hierarchy, room_id)
     }
 
     fn extract_allowed_spaces_from_join_rule(
@@ -207,37 +209,6 @@ impl MatrixEngine {
         }
     }
 
-    async fn fetch_join_rule_and_allowed_spaces(
-        room: &matrix_sdk::Room,
-    ) -> Result<(
-        Option<matrix_sdk::ruma::events::room::join_rules::JoinRule>,
-        Vec<matrix_sdk::ruma::OwnedRoomId>,
-    )> {
-        if let Ok(Some(event)) = room
-            .get_state_event_static::<matrix_sdk::ruma::events::room::join_rules::RoomJoinRulesEventContent>()
-            .await
-        {
-            let (join_rule, allowed_spaces) = match event.deserialize()? {
-                matrix_sdk_base::deserialized_responses::SyncOrStrippedState::Sync(
-                    matrix_sdk::ruma::events::SyncStateEvent::Original(ev),
-                ) => {
-                    let join_rule = ev.content.join_rule;
-                    let allowed_spaces = Self::extract_allowed_spaces_from_join_rule(&join_rule);
-                    (Some(join_rule), allowed_spaces)
-                }
-                matrix_sdk_base::deserialized_responses::SyncOrStrippedState::Stripped(ev) => {
-                    let join_rule = ev.content.join_rule;
-                    let allowed_spaces = Self::extract_allowed_spaces_from_join_rule(&join_rule);
-                    (Some(join_rule), allowed_spaces)
-                }
-                _ => (None, Vec::new()),
-            };
-            Ok((join_rule, allowed_spaces))
-        } else {
-            Ok((None, Vec::new()))
-        }
-    }
-
     pub async fn fetch_room_data(&self, room: &matrix_sdk::Room) -> Result<RoomData> {
         let id: std::sync::Arc<str> = room.room_id().as_str().into();
         let name = match room.name() {
@@ -252,19 +223,23 @@ impl MatrixEngine {
         let unread_count =
             room.num_unread_messages()
                 .max(room.unread_notification_counts().notification_count) as u32;
-        // Bolt Optimization: Join independent async calls to fetch avatar URL and last message concurrently
-        let (avatar_url, last_message) =
-            tokio::join!(Self::fetch_avatar_url(room), Self::fetch_last_message(room));
 
         let room_type = room.room_type();
         let is_space = room_type == Some(RoomType::Space);
 
-        // Bolt Optimization: Concurrently fetch space hierarchy data and join rules/allowed spaces
-        let ((parent_space_id, order, suggested), join_rule_res) = tokio::join!(
+        // Read join rule directly from in-memory `RoomInfo` (zero SQLite I/O).
+        let join_rule = room.join_rule();
+        let allowed_spaces = join_rule
+            .as_ref()
+            .map(Self::extract_allowed_spaces_from_join_rule)
+            .unwrap_or_default();
+
+        // Run all independent async lookups in a single concurrent wave.
+        let (avatar_url, last_message, (parent_space_id, order, suggested)) = tokio::join!(
+            Self::fetch_avatar_url(room),
+            Self::fetch_last_message(room),
             self.fetch_space_hierarchy_data(room, is_space),
-            Self::fetch_join_rule_and_allowed_spaces(room)
         );
-        let (join_rule, allowed_spaces) = join_rule_res?;
 
         let unread_count_str = if unread_count > 0 {
             Some(format!("({})", unread_count))
@@ -289,27 +264,28 @@ impl MatrixEngine {
         })
     }
 
-    pub async fn start_sync(&self) -> Result<(), SyncError> {
-        let client = self.client().await;
-        let request =
-            matrix_sdk::ruma::api::client::discovery::get_supported_versions::Request::new();
-        let versions = client.send(request).await?;
-        let supports_sliding_sync = versions
-            .unstable_features
-            .contains_key("org.matrix.msc4186")
-            || versions.versions.iter().any(|v| v == "v1.11");
+    pub(crate) fn supports_sliding_sync(
+        supported: &matrix_sdk::ruma::api::SupportedVersions,
+    ) -> bool {
+        supported
+            .features
+            .contains(&matrix_sdk::ruma::api::FeatureFlag::from(
+                "org.matrix.msc4186",
+            ))
+            || supported
+                .versions
+                .iter()
+                .any(|v| *v >= matrix_sdk::ruma::api::MatrixVersion::V1_11)
+    }
 
-        if !supports_sliding_sync {
-            return Err(SyncError::MissingSlidingSyncSupport);
-        }
-
+    async fn spawn_sync_service(&self) {
         let mut inner = self.inner.write().await;
 
         if let Some(handle) = inner.sync_handle.take() {
-            handle.abort();
             if let Some(sync_service) = &inner.sync_service {
                 let _ = sync_service.stop().await;
             }
+            handle.abort();
         }
 
         if let Some(sync_service) = &inner.sync_service {
@@ -332,8 +308,58 @@ impl MatrixEngine {
             });
             inner.sync_handle = Some(handle);
         }
+    }
 
+    /// Start sync after a fresh login/register. Uses `client.supported_versions()`
+    /// so the SDK caches the server's versions and unstable features in the local
+    /// SQLite state store for instant subsequent startups.
+    pub async fn start_sync(&self) -> Result<(), SyncError> {
+        let _ = self.sliding_sync_unsupported.send(false);
+        let client = self.client().await;
+        let supported = client.supported_versions().await?;
+        if !Self::supports_sliding_sync(&supported) {
+            return Err(SyncError::MissingSlidingSyncSupport);
+        }
+
+        self.spawn_sync_service().await;
         Ok(())
+    }
+
+    /// Start sync during session restoration without blocking startup on a
+    /// network round-trip. Checks the SDK's locally cached `SupportedVersions`
+    /// in SQLite first; on a cold cache, starts sync immediately and validates/
+    /// populates the cache in a background task.
+    pub async fn start_sync_restored(&self) -> Result<(), SyncError> {
+        let _ = self.sliding_sync_unsupported.send(false);
+        let client = self.client().await;
+
+        match client.supported_versions_cached().await {
+            Ok(Some(supported)) => {
+                if !Self::supports_sliding_sync(&supported) {
+                    return Err(SyncError::MissingSlidingSyncSupport);
+                }
+                self.spawn_sync_service().await;
+                Ok(())
+            }
+            Ok(None) | Err(_) => {
+                self.spawn_sync_service().await;
+                let engine = self.clone();
+                tokio::spawn(async move {
+                    if let Ok(supported) = client.supported_versions().await
+                        && !Self::supports_sliding_sync(&supported)
+                    {
+                        tracing::error!(
+                            "Homeserver does not advertise Sliding Sync (MSC4186 / Matrix v1.11+)"
+                        );
+                        if let Some(sync_service) = engine.sync_service().await {
+                            let _ = sync_service.stop().await;
+                        }
+                        let _ = engine.sliding_sync_unsupported.send(true);
+                    }
+                });
+                Ok(())
+            }
+        }
     }
 
     pub async fn search_public_rooms(

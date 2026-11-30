@@ -4,6 +4,27 @@ use cosmic::{Action, Application, Task};
 use futures::stream::StreamExt;
 
 impl Constellation {
+    pub fn handle_startup_ready(
+        &mut self,
+        res: Result<matrix::StartupResult, matrix::SyncError>,
+    ) -> Task<Action<<Constellation as Application>::Message>> {
+        match res {
+            Ok(startup) => {
+                self.matrix = Some(startup.engine.clone());
+                if !crate::matrix::MatrixEngine::should_bypass_keyring() {
+                    crate::unified_push::start_unified_push_listener(startup.engine.clone());
+                }
+                let mut tasks = Vec::new();
+                if let Some(url) = self.pending_oidc_callback.take() {
+                    tasks.push(Task::done(Action::from(Message::OidcCallback(url))));
+                }
+                tasks.push(self.handle_user_ready(startup.user_id, startup.sync_res));
+                Task::batch(tasks)
+            }
+            Err(e) => self.handle_engine_ready(Err(e)),
+        }
+    }
+
     pub fn handle_engine_ready(
         &mut self,
         res: Result<matrix::MatrixEngine, matrix::SyncError>,
@@ -23,7 +44,7 @@ impl Constellation {
                         let did_restore = engine.restore_session().await.unwrap_or(false);
                         if did_restore {
                             let user_id = engine.client().await.user_id().map(|u| u.to_string());
-                            let sync_res = engine.start_sync().await;
+                            let sync_res = engine.start_sync_restored().await;
                             (user_id, sync_res)
                         } else {
                             (
@@ -68,6 +89,7 @@ impl Constellation {
             }
             return title_task;
         }
+        self.session_generation = self.session_generation.wrapping_add(1);
 
         match sync_res {
             Ok(_) => {}
@@ -243,6 +265,7 @@ impl Constellation {
         match res {
             Ok(user_id) => {
                 self.user_id = Some(user_id);
+                self.session_generation = self.session_generation.wrapping_add(1);
                 self.login_password.clear();
                 self.error = None;
                 let title_task = self.update_title();
@@ -428,9 +451,18 @@ impl Constellation {
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
         self.user_id = None;
+        self.session_generation = self.session_generation.wrapping_add(1);
         self.sync_status = matrix::SyncStatus::Disconnected;
         self.room_list.clear();
         self.room_index.clear();
+        self.filtered_room_list.clear();
+        self.other_rooms.clear();
+        self.filtered_other_rooms.clear();
+        self.room_name_cache.clear();
+        self.visited_room_ids.clear();
+        self.room_scroll_memory.clear();
+        self.call_participants.clear();
+        self.list_selection = None;
         self.space_nav_model.clear();
         self.space_nav_fingerprint = None;
         self.selected_room = None;

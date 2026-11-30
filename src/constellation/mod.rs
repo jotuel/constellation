@@ -268,6 +268,10 @@ pub struct Constellation {
     pub(crate) is_registering_mode: bool,
     pub(crate) is_registering: bool,
     pub(crate) is_initializing: bool,
+    /// Monotonically incremented across login/logout transitions so iced tears
+    /// down and recreates `sync_subscription` against the new `Client` /
+    /// `SyncService` / `RoomListService`.
+    pub(crate) session_generation: u64,
     pub(crate) is_sync_indicator_active: bool,
     pub(crate) is_loading_more: bool,
     pub(crate) last_timeline_offset: f32,
@@ -410,6 +414,7 @@ pub enum Message {
     CopyActiveRoomLink,
     CloseActiveRoom,
     EngineReady(Result<matrix::MatrixEngine, matrix::SyncError>),
+    StartupReady(Result<matrix::StartupResult, matrix::SyncError>),
     ComposerChanged(String),
     ComposerAction(cosmic::widget::text_editor::Action),
     TogglePreview,
