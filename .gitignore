@@ -8,3 +8,7 @@ bench_hashset/
 /dist/*.AppImage
 /dist/*.AppDir
 /dist/*.AppDir.zsync
+
+# Local login-harness runtime state (ephemeral keys, DBs, sandboxed app profile)
+/dev/login-harness/generated/
+/dev/login-harness/profile/

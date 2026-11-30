@@ -1,0 +1,26 @@
+# Overlay merged on top of `generated/mas/base.yaml` (created by `mas-cli config generate`).
+# Keeps cryptographic signing/encryption keys freshly generated while pinning
+# local dev endpoints, database credentials, and Matrix homeserver wiring.
+
+http:
+  public_base: http://localhost:8080/
+  issuer: http://localhost:8080/
+
+database:
+  uri: postgresql://mas:mas_dev_password@postgres:5432/mas
+
+matrix:
+  kind: synapse
+  homeserver: mas.localhost
+  endpoint: http://synapse-mas:8009/
+  secret: "constellation-dev-mas-shared-secret"
+
+passwords:
+  enabled: true
+  minimum_complexity: 1
+
+account:
+  password_registration_enabled: true
+  password_change_allowed: true
+  email_change_allowed: false
+  displayname_change_allowed: true

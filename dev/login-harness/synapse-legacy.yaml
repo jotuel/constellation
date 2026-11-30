@@ -1,0 +1,54 @@
+# Local Synapse instance for testing legacy Password login and Account Registration.
+# Homeserver URL: http://localhost:8008
+# Test account (seeded by harness.sh): @alice:legacy.localhost / password123
+
+server_name: "legacy.localhost"
+public_baseurl: "http://localhost:8008/"
+pid_file: /data/homeserver.pid
+signing_key_path: "/data/legacy.localhost.signing.key"
+media_store_path: /data/media_store
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: false
+    bind_addresses: ['0.0.0.0']
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+
+# Allow open registration without CAPTCHA/email for testing the Register screen.
+enable_registration: true
+enable_registration_without_verification: true
+registration_shared_secret: "constellation-dev-legacy-shared-secret"
+
+# Relax rate limits so repeated login/registration test cycles never throttle.
+rc_login:
+  address:
+    per_second: 100
+    burst_count: 100
+  account:
+    per_second: 100
+    burst_count: 100
+  failed_attempts:
+    per_second: 100
+    burst_count: 100
+
+rc_registration:
+  per_second: 100
+  burst_count: 100
+
+rc_message:
+  per_second: 100
+  burst_count: 100
+
+report_stats: false
+suppress_key_server_warning: true
+macaroon_secret_key: "constellation-dev-legacy-macaroon-key"
+form_secret: "constellation-dev-legacy-form-secret"

@@ -1,0 +1,45 @@
+# Local Synapse instance delegated to Matrix Authentication Service (MAS)
+# for testing OIDC / OAuth 2.0 browser login and MSC4108 QR code login.
+# Homeserver URL: http://localhost:8009
+# MAS URL:        http://localhost:8080
+# Test account (seeded by harness.sh): @alice:mas.localhost / password123
+
+server_name: "mas.localhost"
+public_baseurl: "http://localhost:8009/"
+pid_file: /data/homeserver.pid
+signing_key_path: "/data/mas.localhost.signing.key"
+media_store_path: /data/media_store
+
+listeners:
+  - port: 8009
+    tls: false
+    type: http
+    x_forwarded: false
+    bind_addresses: ['0.0.0.0']
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+
+# Delegate authentication to MAS (OAuth 2.0 / OIDC + RFC 7591 + RFC 8628).
+matrix_authentication_service:
+  enabled: true
+  endpoint: "http://mas:8080/"
+  secret: "constellation-dev-mas-shared-secret"
+
+# Enable MSC4108 Secure Rendezvous endpoint for QR code login.
+experimental_features:
+  msc4108_enabled: true
+
+rc_message:
+  per_second: 100
+  burst_count: 100
+
+report_stats: false
+suppress_key_server_warning: true
+macaroon_secret_key: "constellation-dev-mas-macaroon-key"
+form_secret: "constellation-dev-mas-form-secret"
