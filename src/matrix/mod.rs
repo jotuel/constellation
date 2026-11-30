@@ -123,7 +123,7 @@ const OIDC_CLIENT_URI: &str = "https://joonastuomi.fi/constellation";
 /// Sentinel returned (as an `anyhow::Error` message) by [`MatrixEngine::login_oidc`]
 /// when the homeserver doesn't support OAuth 2.0 / OIDC. The login handler
 /// recognizes it to show a dedicated message instead of a generic failure.
-pub(crate) const OIDC_NOT_SUPPORTED_SENTINEL: &str = "__constellation_oidc_not_supported__";
+pub const OIDC_NOT_SUPPORTED_SENTINEL: &str = "__constellation_oidc_not_supported__";
 
 /// Build the [`ClientRegistrationData`] used for OAuth 2.0 dynamic client
 /// registration ([RFC 7591]). The server assigns the client ID during login;
@@ -639,6 +639,12 @@ struct MatrixEngineInner {
     event_timelines: HashMap<(OwnedRoomId, matrix_sdk::ruma::OwnedEventId), Arc<Timeline>>,
     active_threads_cache: HashMap<OwnedRoomId, Vec<ActiveThreadInfo>>,
     data_dir: PathBuf,
+    /// When true, store credentials and the store passphrase in process memory
+    /// (keyed by `data_dir`) instead of touching the desktop Secret Service
+    /// keyring. Automatically enabled in unit tests, when
+    /// `CONSTELLATION_IN_MEMORY_KEYRING` is set, or via
+    /// [`MatrixEngine::new_for_testing`].
+    bypass_keyring: bool,
     sync_handle: Option<tokio::task::JoinHandle<()>>,
     space_hierarchy: SpaceHierarchy,
     oidc_client: Option<Client>,
@@ -726,12 +732,35 @@ impl MatrixEngine {
         homeserver_url: &str,
         passphrase_override: Option<String>,
     ) -> Result<Self> {
-        let client =
-            Self::setup_client(data_dir.clone(), homeserver_url, passphrase_override).await?;
-        Ok(Self::with_client(data_dir, client).await)
+        let bypass_keyring = Self::should_bypass_keyring();
+        let client = Self::setup_client(
+            data_dir.clone(),
+            homeserver_url,
+            passphrase_override,
+            bypass_keyring,
+        )
+        .await?;
+        Ok(Self::with_client_and_keyring(data_dir, client, bypass_keyring).await)
+    }
+
+    /// Construct a `MatrixEngine` isolated from the desktop Secret Service
+    /// keyring. Sessions are persisted in process memory keyed by `data_dir`,
+    /// allowing parallel integration tests (and restart/restore round-trips
+    /// sharing the same `data_dir`) without modifying the user's real keyring.
+    pub async fn new_for_testing(data_dir: PathBuf, homeserver_url: &str) -> Result<Self> {
+        let client = Self::setup_client(data_dir.clone(), homeserver_url, None, true).await?;
+        Ok(Self::with_client_and_keyring(data_dir, client, true).await)
     }
 
     pub async fn with_client(data_dir: PathBuf, client: Client) -> Self {
+        Self::with_client_and_keyring(data_dir, client, Self::should_bypass_keyring()).await
+    }
+
+    async fn with_client_and_keyring(
+        data_dir: PathBuf,
+        client: Client,
+        bypass_keyring: bool,
+    ) -> Self {
         let inner = MatrixEngineInner {
             client: client.clone(),
             sync_service: None,
@@ -742,6 +771,7 @@ impl MatrixEngine {
             event_timelines: HashMap::new(),
             active_threads_cache: HashMap::new(),
             data_dir,
+            bypass_keyring,
             sync_handle: None,
             space_hierarchy: SpaceHierarchy::new(),
             oidc_client: None,
