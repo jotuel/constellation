@@ -73,23 +73,23 @@ async fn perform_background_sync_and_notify() -> Result<(), Box<dyn std::error::
         .map(|d| d.join("fi.joonastuomi.Constellation"))
         .ok_or_else(|| anyhow::anyhow!("No data directory found"))?;
 
-    // Create MatrixEngine (which loads credentials from Keyring)
-    let engine = match crate::matrix::MatrixEngine::new(data_dir).await {
-        Ok(e) => e,
+    // Single-pass startup: opens the SQLite store once, restores the session,
+    // and starts sync without blocking on a network versions probe.
+    let startup = match crate::matrix::MatrixEngine::open_and_restore(data_dir).await {
+        Ok(s) => s,
         Err(e) => {
             show_fallback_notification().await;
             return Err(e.into());
         }
     };
 
-    let did_restore = engine.restore_session().await.unwrap_or(false);
-    if !did_restore {
+    if startup.user_id.is_none() {
         show_fallback_notification().await;
         return Err(anyhow::anyhow!("No active session to restore").into());
     }
 
-    // Start sync and wait for events to be processed (3 seconds is enough)
-    engine.start_sync().await?;
+    startup.sync_res?;
+    // Wait briefly for events to be processed (3 seconds is enough)
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
 
     Ok(())
@@ -111,10 +111,9 @@ async fn register_endpoint_if_logged_in(endpoint: &str) -> Result<(), Box<dyn st
         .map(|d| d.join("fi.joonastuomi.Constellation"))
         .ok_or_else(|| anyhow::anyhow!("No data directory found"))?;
 
-    let engine = crate::matrix::MatrixEngine::new(data_dir).await?;
-    let did_restore = engine.restore_session().await.unwrap_or(false);
-    if did_restore {
-        register_pusher_internal(&engine.client().await, endpoint).await?;
+    let startup = crate::matrix::MatrixEngine::open_and_restore(data_dir).await?;
+    if startup.user_id.is_some() {
+        register_pusher_internal(&startup.engine.client().await, endpoint).await?;
     }
     Ok(())
 }

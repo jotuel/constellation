@@ -916,6 +916,18 @@ fn create_test_session() -> matrix_sdk::authentication::matrix::MatrixSession {
 
 #[tokio::test]
 async fn test_start_sync_task_management() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/versions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "versions": ["v1.11"]
+        })))
+        .mount(&mock_server)
+        .await;
+
     let tmp_dir = tempdir().unwrap();
     let engine = match MatrixEngine::new(tmp_dir.path().to_path_buf()).await {
         Ok(e) => e,
@@ -935,7 +947,7 @@ async fn test_start_sync_task_management() {
         },
     );
     let client = Client::builder()
-        .homeserver_url("https://localhost:8080")
+        .homeserver_url(mock_server.uri())
         .store_config(store_config)
         .build()
         .await
@@ -945,22 +957,23 @@ async fn test_start_sync_task_management() {
     let session = create_test_session();
     client.restore_session(session).await.unwrap();
 
-    let sync_service = Arc::new(SyncService::builder(client).build().await.unwrap());
+    let sync_service = Arc::new(SyncService::builder(client.clone()).build().await.unwrap());
 
     {
         let mut inner = engine.inner.write().await;
+        inner.client = client;
         inner.sync_service = Some(sync_service);
     }
 
     // Call start_sync first time
-    let _ = engine.start_sync().await;
+    engine.start_sync().await.unwrap();
     let handle1_debug = {
         let inner = engine.inner.read().await;
         format!("{:?}", inner.sync_handle)
     };
 
     // Call start_sync second time - should replace the handle
-    let _ = engine.start_sync().await;
+    engine.start_sync().await.unwrap();
     let handle2_debug = {
         let inner = engine.inner.read().await;
         format!("{:?}", inner.sync_handle)
@@ -2713,4 +2726,251 @@ async fn test_concurrent_member_lookups_performance_benchmark() {
 
     assert_eq!(seq_cache.len(), 50);
     assert_eq!(conc_cache.len(), 50);
+}
+
+#[hegel::test]
+fn prop_decode_hex_key_32_roundtrip(tc: hegel::TestCase) {
+    let bytes: Vec<u8> = tc.draw(
+        hegel::generators::vecs(hegel::generators::integers::<u8>())
+            .min_size(32)
+            .max_size(32),
+    );
+    let uppercase = tc.draw(hegel::generators::booleans());
+    let hex_str: String = bytes
+        .iter()
+        .map(|b| {
+            if uppercase {
+                format!("{b:02X}")
+            } else {
+                format!("{b:02x}")
+            }
+        })
+        .collect();
+
+    let decoded = MatrixEngine::decode_hex_key_32(&hex_str)
+        .expect("valid 64-char hex must decode to 32 bytes");
+    assert_eq!(decoded.expose_secret().as_slice(), bytes.as_slice());
+
+    // Mutate one position to a non-hex character and confirm rejection.
+    let bad_pos = tc.draw(hegel::generators::integers::<usize>().max_value(63));
+    let mut corrupted = hex_str.into_bytes();
+    corrupted[bad_pos] = b'g';
+    let corrupted_str = String::from_utf8(corrupted).unwrap();
+    assert!(
+        MatrixEngine::decode_hex_key_32(&corrupted_str).is_none(),
+        "non-hex character at index {bad_pos} must be rejected"
+    );
+}
+
+#[hegel::test]
+fn prop_decode_hex_key_32_robustness(tc: hegel::TestCase) {
+    let input: String = tc.draw(hegel::generators::text());
+    let decoded = MatrixEngine::decode_hex_key_32(&input);
+    let expected_valid = input.len() == 64 && input.bytes().all(|b| b.is_ascii_hexdigit());
+    assert_eq!(decoded.is_some(), expected_valid);
+}
+
+#[test]
+fn test_supports_sliding_sync_versions_and_features() {
+    use matrix_sdk::ruma::api::{FeatureFlag, MatrixVersion, SupportedVersions};
+    use std::collections::BTreeSet;
+
+    let make = |versions: &[MatrixVersion], features: &[&str]| SupportedVersions {
+        versions: versions.iter().copied().collect::<BTreeSet<_>>(),
+        features: features
+            .iter()
+            .map(|f| FeatureFlag::from(*f))
+            .collect::<BTreeSet<_>>(),
+    };
+
+    assert!(MatrixEngine::supports_sliding_sync(&make(
+        &[MatrixVersion::V1_10],
+        &["org.matrix.msc4186"]
+    )));
+    assert!(MatrixEngine::supports_sliding_sync(&make(
+        &[MatrixVersion::V1_11],
+        &[]
+    )));
+    assert!(MatrixEngine::supports_sliding_sync(&make(
+        &[MatrixVersion::V1_12],
+        &[]
+    )));
+    assert!(!MatrixEngine::supports_sliding_sync(&make(
+        &[MatrixVersion::V1_10],
+        &[]
+    )));
+    assert!(!MatrixEngine::supports_sliding_sync(&make(&[], &[])));
+}
+
+#[tokio::test]
+async fn test_open_sqlite_stores_key_and_legacy_passphrase_compat() {
+    let hex_pass = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+
+    // 1. Fresh store opens with fast key-based KDF and preserves data across reopens.
+    let fresh_dir = tempdir().unwrap();
+    let engine = MatrixEngine::new_with_options(
+        fresh_dir.path().to_path_buf(),
+        "https://matrix.org",
+        Some(hex_pass.clone()),
+    )
+    .await
+    .unwrap();
+    engine
+        .client()
+        .await
+        .state_store()
+        .set_custom_value(b"startup-test-key", b"fast-key-ok".to_vec())
+        .await
+        .unwrap();
+    drop(engine);
+
+    let reopened = MatrixEngine::new_with_options(
+        fresh_dir.path().to_path_buf(),
+        "https://matrix.org",
+        Some(hex_pass.clone()),
+    )
+    .await
+    .unwrap();
+    let val = reopened
+        .client()
+        .await
+        .state_store()
+        .get_custom_value(b"startup-test-key")
+        .await
+        .unwrap();
+    assert_eq!(val.as_deref(), Some(b"fast-key-ok".as_slice()));
+
+    // 2. Legacy passphrase-encrypted store triggers KdfMismatch probe and opens in parallel
+    //    without wiping existing state data.
+    let legacy_dir = tempdir().unwrap();
+    let legacy_store_path = legacy_dir.path().join("matrix-store");
+    {
+        let legacy_client = Client::builder()
+            .homeserver_url("https://matrix.org")
+            .sqlite_store(&legacy_store_path, Some(&hex_pass))
+            .build()
+            .await
+            .unwrap();
+        legacy_client
+            .state_store()
+            .set_custom_value(b"legacy-key", b"legacy-preserved".to_vec())
+            .await
+            .unwrap();
+    }
+
+    let migrated_open = MatrixEngine::new_with_options(
+        legacy_dir.path().to_path_buf(),
+        "https://matrix.org",
+        Some(hex_pass),
+    )
+    .await
+    .unwrap();
+    let legacy_val = migrated_open
+        .client()
+        .await
+        .state_store()
+        .get_custom_value(b"legacy-key")
+        .await
+        .unwrap();
+    assert_eq!(legacy_val.as_deref(), Some(b"legacy-preserved".as_slice()));
+}
+
+#[tokio::test]
+async fn test_open_and_restore_single_pass_offline_no_network_blocking() {
+    let tmp_dir = tempdir().unwrap();
+
+    // No session saved -> returns Unauthenticated immediately.
+    let startup_empty =
+        MatrixEngine::open_and_restore_with_bypass(tmp_dir.path().to_path_buf(), true)
+            .await
+            .unwrap();
+    assert!(startup_empty.user_id.is_none());
+    drop(startup_empty);
+
+    // Save a session pointing to an unreachable port (127.0.0.1:1) to verify
+    // single-pass restore completes without blocking on any network request.
+    let session = SessionData {
+        homeserver: "http://127.0.0.1:1".to_string(),
+        user_id: "@alice:example.com".to_string(),
+        access_token: SecretString::from("test-access-token".to_string()),
+        refresh_token: None,
+        id_token: None,
+        device_id: "TESTDEV1".to_string(),
+        is_oidc: false,
+        client_id: None,
+    };
+    MatrixEngine::save_session_to_keyring(tmp_dir.path(), true, &session)
+        .await
+        .unwrap();
+
+    let startup = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        MatrixEngine::open_and_restore_with_bypass(tmp_dir.path().to_path_buf(), true),
+    )
+    .await
+    .expect("open_and_restore must not block on unreachable homeserver")
+    .unwrap();
+
+    assert_eq!(startup.user_id.as_deref(), Some("@alice:example.com"));
+    assert!(startup.sync_res.is_ok());
+    assert!(startup.engine.sync_service().await.is_some());
+    assert!(startup.engine.room_list_service().await.is_some());
+}
+
+#[tokio::test]
+async fn test_logout_then_login_recreates_sqlite_stores_cleanly() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/_matrix/client/versions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "versions": ["v1.11"]
+        })))
+        .mount(&mock_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/v3/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "user_id": "@alice:example.com",
+            "access_token": "tok_login",
+            "device_id": "DEV_LOGIN"
+        })))
+        .mount(&mock_server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/v3/logout"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+        .mount(&mock_server)
+        .await;
+
+    let tmp_dir = tempdir().unwrap();
+    let engine = MatrixEngine::new_for_testing(tmp_dir.path().to_path_buf(), &mock_server.uri())
+        .await
+        .unwrap();
+
+    // First login + sync
+    engine
+        .login(&mock_server.uri(), "alice", "secret")
+        .await
+        .unwrap();
+    engine.start_sync().await.unwrap();
+
+    // Logout must stop SyncService and pause/drain SQLite stores before deleting matrix-store
+    engine.logout().await.unwrap();
+    assert!(engine.sync_service().await.is_none());
+    assert!(engine.room_list_service().await.is_none());
+
+    // Second login + sync must recreate fresh SQLite stores cleanly
+    engine
+        .login(&mock_server.uri(), "alice", "secret")
+        .await
+        .unwrap();
+    engine.start_sync().await.unwrap();
+    assert!(engine.sync_service().await.is_some());
+    assert!(engine.room_list_service().await.is_some());
+
+    // Clean shutdown
+    engine.logout().await.unwrap();
 }

@@ -189,11 +189,11 @@ impl Application for Constellation {
         }
 
         let matrix = match &self.matrix {
-            Some(m) => m,
-            None => return Subscription::batch(subs),
+            Some(m) if self.user_id.is_some() => m,
+            _ => return Subscription::batch(subs),
         };
 
-        let sync_sub = self.sync_subscription(matrix);
+        let sync_sub = self.sync_subscription(matrix, self.session_generation);
 
         subs.push(sync_sub);
 
@@ -588,6 +588,7 @@ impl Constellation {
             is_registering_mode: false,
             is_registering: false,
             is_initializing: true,
+            session_generation: 0,
             is_sync_indicator_active: false,
             is_loading_more: false,
             last_timeline_offset: 0.0,
@@ -699,10 +700,10 @@ fn task_create_matrix_engine(data_dir: Option<std::path::PathBuf>) -> Task<Actio
             let dir = data_dir.ok_or_else(|| {
                 matrix::SyncError::from(anyhow::anyhow!("No standard data directory found"))
             })?;
-            matrix::MatrixEngine::new(dir)
+            matrix::MatrixEngine::open_and_restore(dir)
                 .await
                 .map_err(matrix::SyncError::from)
         },
-        |res| Action::from(Message::EngineReady(res)),
+        |res| Action::from(Message::StartupReady(res)),
     )
 }

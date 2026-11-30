@@ -64,14 +64,14 @@ impl<'switcher> Constellation {
             .filtered_other_rooms
             .iter()
             .copied()
-            .filter(|&idx| self.other_rooms[idx].suggested)
+            .filter(|&idx| self.other_rooms.get(idx).is_some_and(|r| r.suggested))
             .collect();
 
         let filtered_non_suggested_rooms: Vec<usize> = self
             .filtered_other_rooms
             .iter()
             .copied()
-            .filter(|&idx| !self.other_rooms[idx].suggested)
+            .filter(|&idx| self.other_rooms.get(idx).is_some_and(|r| !r.suggested))
             .collect();
 
         for item in
@@ -168,8 +168,16 @@ impl<'switcher> Constellation {
                 .filtered_room_list
                 .iter()
                 .copied()
-                .filter(|&idx| !subspace_ids.contains(self.room_list[idx].id.as_ref()))
-                .partition(|&idx| self.room_list[idx].unread_count > 0);
+                .filter(|&idx| {
+                    self.room_list
+                        .get(idx)
+                        .is_some_and(|room| !subspace_ids.contains(room.id.as_ref()))
+                })
+                .partition(|&idx| {
+                    self.room_list
+                        .get(idx)
+                        .is_some_and(|room| room.unread_count > 0)
+                });
 
             if !active_rooms.is_empty() {
                 items.push(
@@ -178,7 +186,9 @@ impl<'switcher> Constellation {
                         .into(),
                 );
                 for room_idx in active_rooms {
-                    items.push(render_room_item(&self.room_list[room_idx]));
+                    if let Some(room) = self.room_list.get(room_idx) {
+                        items.push(render_room_item(room));
+                    }
                 }
                 if !inactive_rooms.is_empty() {
                     items.push(divider::horizontal::default().into());
@@ -186,11 +196,15 @@ impl<'switcher> Constellation {
             }
 
             for room_idx in inactive_rooms {
-                items.push(render_room_item(&self.room_list[room_idx]));
+                if let Some(room) = self.room_list.get(room_idx) {
+                    items.push(render_room_item(room));
+                }
             }
         } else {
             for &room_idx in &self.filtered_room_list {
-                let room = &self.room_list[room_idx];
+                let Some(room) = self.room_list.get(room_idx) else {
+                    continue;
+                };
                 if subspace_ids.contains(room.id.as_ref()) {
                     continue;
                 }
