@@ -84,10 +84,10 @@ Project-specific skills live in `.agents/skills/`. Load the relevant one before 
 
 - Use GitButler (`but`) for version-control inspection and write operations, including status, diffs, branching, committing, pushing, and history edits.
 - Assume multiple agents may be working in this repository. Do not move, amend, squash, discard, commit, push, or otherwise modify another agent's work unless the user asks.
-- For commit just/only/specific changes on a new branch (selected-change requests), use the two-command fast path from the GitButler skill: `but diff`, then `but commit <branch> -c -m "message" --changes <id>,<id>`.
+- For commit just/only/specific changes on a new branch (selected-change requests), use the two-command fast path from the GitButler skill: `but diff`, then `but commit -b <branch> -m "message" <id> <id>`.
 - For that fast path, after the commit succeeds, stop and summarize; do not run separate branch, staging, status, or diff commands unless the commit output is missing information you need.
 - Use the installed GitButler skill for command recipes and syntax before guessing flags, using `--help`, or translating Git habits directly.
-- After a successful GitButler write command, use the workspace state it returns. Rerun status or diff only when that output lacks information you need or files changed since.
+- Mutation commands report their result without appending workspace status. Add `--status-after` only when the next step needs resulting workspace IDs or details; otherwise do not rerun status or diff to verify success.
 - Use a dedicated GitButler branch for each agent session, unless the user asks for a different branch structure. Commit only changes that belong to that session.
 - Do not push or open pull requests unless the user asks.
 - Keep commit messages and pull request descriptions succinct: explain what changed, why it changed, and any important decision.
@@ -105,8 +105,4 @@ Project-specific skills live in `.agents/skills/`. Load the relevant one before 
 - Keep tests with the behavior they verify.
 - Split generated output, docs-only edits, or mechanical cleanup into separate commits when each commit remains coherent on its own.
 - If the split is ambiguous, summarize the options before committing.
-
-### Commit message convention
-
-- Follow the `type(scope): summary` commit-message convention when writing commit messages.
 <!-- gitbutler-agent-setup:end -->
