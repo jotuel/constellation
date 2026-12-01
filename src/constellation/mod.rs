@@ -362,7 +362,10 @@ pub struct Constellation {
     pub(crate) user_image_packs: Vec<matrix::ImagePack>,
     pub(crate) global_pack_rooms: std::collections::BTreeMap<
         matrix_sdk::ruma::OwnedRoomId,
-        std::collections::BTreeMap<String, ruma_events::image_pack::rooms::RoomImagePackMeta>,
+        std::collections::BTreeMap<
+            String,
+            matrix_sdk::ruma::events::image_pack::rooms::RoomImagePackMeta,
+        >,
     >,
     pub(crate) active_custom_emojis: Vec<matrix::ImagePackItem>,
     pub(crate) active_stickers: Vec<matrix::ImagePackItem>,

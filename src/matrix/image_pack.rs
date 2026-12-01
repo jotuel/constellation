@@ -321,7 +321,7 @@ impl MatrixEngine {
             RoomImagePackEventContent::new(BTreeMap::new())
         };
 
-        use ruma_events::room::image_pack::ImagePackImage;
+        use matrix_sdk::ruma::events::room::image_pack::ImagePackImage;
         let img = ImagePackImage::new(mxc_url);
         content.images.insert(shortcode, img);
 

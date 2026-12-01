@@ -655,7 +655,7 @@ async fn test_oidc_login_full_flow_restore_and_logout() {
     let client = engine.client().await;
     assert_eq!(
         client.user_id().map(|u| u.as_str()),
-        Some("@joe:example.org")
+        Some("@alice:server.name")
     );
     assert!(client.oauth().user_session().is_some());
     assert_eq!(
@@ -679,7 +679,7 @@ async fn test_oidc_login_full_flow_restore_and_logout() {
     let restored_client = restarted.client().await;
     assert_eq!(
         restored_client.user_id().map(|u| u.as_str()),
-        Some("@joe:example.org")
+        Some("@alice:server.name")
     );
     assert_eq!(
         restored_client.oauth().client_id().map(|id| id.as_str()),
@@ -966,12 +966,12 @@ async fn test_qr_login_msc4108_full_handshake_and_restore() {
 
     assert!(saw_waiting_for_token, "expected WaitingForToken progress");
     assert!(saw_syncing_secrets, "expected SyncingSecrets progress");
-    assert_eq!(logged_in_user, "@joe:example.org");
+    assert_eq!(logged_in_user, "@alice:server.name");
 
     let client = engine.client().await;
     assert_eq!(
         client.user_id().map(|u| u.as_str()),
-        Some("@joe:example.org")
+        Some("@alice:server.name")
     );
     assert!(
         client
@@ -991,7 +991,7 @@ async fn test_qr_login_msc4108_full_handshake_and_restore() {
     assert!(restarted.restore_session().await.unwrap());
     assert_eq!(
         restarted.client().await.user_id().map(|u| u.as_str()),
-        Some("@joe:example.org")
+        Some("@alice:server.name")
     );
     assert_eq!(
         restarted

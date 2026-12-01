@@ -99,9 +99,6 @@ impl MatrixEngine {
         };
         let thread_roots_res = room.list_threads(opts).await;
 
-        // Ensure the event cache is subscribed so ThreadEventCache can receive and persist events.
-        let _ = client.event_cache().subscribe();
-
         match thread_roots_res {
             Ok(thread_roots) => {
                 let sender_cache = fetch_missing_sender_profiles(&room, &thread_roots.chunk).await;
@@ -601,11 +598,7 @@ async fn build_active_thread_info(
     let (sender_id, origin_server_ts, body) = extract_event_summary(&event)?;
 
     let timestamp = format_timestamp(origin_server_ts);
-    let num_replies = event
-        .thread_summary
-        .summary()
-        .map(|s| s.num_replies)
-        .unwrap_or(0);
+    let num_replies = event.thread_summary().map_or(0, |s| s.num_replies);
 
     let latest_activity = event
         .bundled_latest_thread_event()
@@ -622,25 +615,23 @@ async fn build_active_thread_info(
         .cloned()
         .unwrap_or_else(|| (sender_id.to_string(), None));
 
-    let (num_unread_messages, num_unread_notifications, num_unread_mentions) = if let Ok((
-        thread_cache,
-        _,
-    )) =
-        client.event_cache().thread(room_id_parsed, event_id).await
-    {
-        let (msgs_res, notifs_res, mentions_res) = tokio::join!(
-            thread_cache.num_unread_messages(),
-            thread_cache.num_unread_notifications(),
-            thread_cache.num_unread_mentions(),
-        );
-        (
-            msgs_res.unwrap_or(0),
-            notifs_res.unwrap_or(0),
-            mentions_res.unwrap_or(0),
-        )
-    } else {
-        (0, 0, 0)
-    };
+    let (num_unread_messages, num_unread_notifications, num_unread_mentions) =
+        if let Some(event_cache) = client.event_cache()
+            && let Ok((thread_cache, _)) = event_cache.thread(room_id_parsed, event_id).await
+        {
+            let (msgs_res, notifs_res, mentions_res) = tokio::join!(
+                thread_cache.num_unread_messages(),
+                thread_cache.num_unread_notifications(),
+                thread_cache.num_unread_mentions(),
+            );
+            (
+                msgs_res.unwrap_or(0),
+                notifs_res.unwrap_or(0),
+                mentions_res.unwrap_or(0),
+            )
+        } else {
+            (0, 0, 0)
+        };
 
     Some(ActiveThreadInfo {
         event_id: event_id.to_string(),
@@ -664,8 +655,8 @@ async fn refresh_offline_unread_counts(
 ) {
     let futures = offline_threads.iter_mut().map(|item| async move {
         if let Ok(event_id) = matrix_sdk::ruma::EventId::parse(&item.event_id)
-            && let Ok((thread_cache, _)) =
-                client.event_cache().thread(room_id_parsed, &event_id).await
+            && let Some(event_cache) = client.event_cache()
+            && let Ok((thread_cache, _)) = event_cache.thread(room_id_parsed, &event_id).await
         {
             let (msgs_res, notifs_res, mentions_res) = tokio::join!(
                 thread_cache.num_unread_messages(),

@@ -129,33 +129,30 @@ impl<'chat> Constellation {
         item_id: &matrix::TimelineEventItemId,
     ) -> Row<'reaction, Message, cosmic::Theme> {
         let mut reaction_row = Row::new().spacing(5).align_y(Alignment::Center);
-        let reactions = event.content().reactions();
 
-        if let Some(reaction) = reactions {
-            for (key, senders) in reaction.iter() {
-                let count = senders.len();
+        for (key, senders) in event.reactions().iter() {
+            let count = senders.len();
 
-                let is_me_reacted = if let Some(me) = &self.user_id {
-                    senders.keys().any(|user_id| user_id.as_str() == me)
-                } else {
-                    false
-                };
+            let is_me_reacted = if let Some(me) = &self.user_id {
+                senders.keys().any(|user_id| user_id.as_str() == me)
+            } else {
+                false
+            };
 
-                let btn_content =
-                    container(body(format!("{} {}", key, count)).size(10)).padding([2, 4]);
+            let btn_content =
+                container(body(format!("{} {}", key, count)).size(10)).padding([2, 4]);
 
-                // We can differentiate style if reacted, but for now we just wrap in button.
-                let btn = button::custom(btn_content)
-                    .on_press(Message::ToggleReaction(item_id.to_owned(), key.clone()));
+            // We can differentiate style if reacted, but for now we just wrap in button.
+            let btn = button::custom(btn_content)
+                .on_press(Message::ToggleReaction(item_id.to_owned(), key.clone()));
 
-                // If `is_me_reacted` is true, we could style it differently
-                if is_me_reacted {
-                    // Use standard button to give it some background highlight, or specific style
-                    // But custom button with standard background works nicely if we could pass theme
-                }
-
-                reaction_row = reaction_row.push(btn);
+            // If `is_me_reacted` is true, we could style it differently
+            if is_me_reacted {
+                // Use standard button to give it some background highlight, or specific style
+                // But custom button with standard background works nicely if we could pass theme
             }
+
+            reaction_row = reaction_row.push(btn);
         }
 
         reaction_row

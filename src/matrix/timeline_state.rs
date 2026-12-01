@@ -66,7 +66,7 @@ impl MatrixEngine {
         let timeline = Arc::new(
             room.timeline_builder()
                 .with_focus(TimelineFocus::Thread {
-                    root_event_id: root_event_id.clone(),
+                    thread_id: root_event_id.clone(),
                 })
                 .build()
                 .await?,
@@ -87,11 +87,11 @@ impl MatrixEngine {
     ) -> Result<ThreadUnread> {
         let room_id_parsed = RoomId::parse(room_id)?;
         let client = self.client().await;
-        let _ = client.event_cache().subscribe();
-        let (thread_cache, _drop_handle) = client
+        let event_cache = client
             .event_cache()
-            .thread(&room_id_parsed, thread_root_id)
-            .await?;
+            .ok_or_else(|| anyhow::anyhow!("Event cache is not enabled"))?;
+        let (thread_cache, _drop_handle) =
+            event_cache.thread(&room_id_parsed, thread_root_id).await?;
 
         let num_unread_messages = thread_cache.num_unread_messages().await.unwrap_or(0);
         let num_unread_notifications = thread_cache.num_unread_notifications().await.unwrap_or(0);
@@ -114,11 +114,11 @@ impl MatrixEngine {
     > {
         let room_id_parsed = RoomId::parse(room_id)?;
         let client = self.client().await;
-        let _ = client.event_cache().subscribe();
-        let (thread_cache, _drop_handle) = client
+        let event_cache = client
             .event_cache()
-            .thread(&room_id_parsed, thread_root_id)
-            .await?;
+            .ok_or_else(|| anyhow::anyhow!("Event cache is not enabled"))?;
+        let (thread_cache, _drop_handle) =
+            event_cache.thread(&room_id_parsed, thread_root_id).await?;
         let subscriber = thread_cache.subscribe_to_thread_info().await?;
         Ok(subscriber)
     }
