@@ -210,10 +210,10 @@ impl Constellation {
                 .as_ref()
                 .and_then(|url| self.media_cache.get(url))
             {
-                Some(handle) => cosmic::widget::icon::Handle {
-                    symbolic: false,
-                    data: cosmic::widget::icon::Data::Image(handle.clone()),
-                }
+                Some(handle) => cosmic::widget::icon::Handle::new(
+                    false,
+                    cosmic::widget::icon::Data::Image(handle.clone()),
+                )
                 .icon()
                 .size(SPACE_NAV_ICON_SIZE),
                 None => cosmic::widget::icon::Named::new("network-workgroup-symbolic")

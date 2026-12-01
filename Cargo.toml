@@ -27,7 +27,7 @@ libcosmic = { git = "https://github.com/pop-os/libcosmic", features = [
 ] }
 iced_futures = { git = "https://github.com/pop-os/libcosmic" }
 cosmic-config = { git = "https://github.com/pop-os/libcosmic" }
-matrix-sdk = { version = "0.19.0", features = [
+matrix-sdk = { version = "0.20.0", features = [
     "sqlite", "e2e-encryption",
     "sso-login",
     "experimental-search",
@@ -37,26 +37,26 @@ matrix-sdk = { version = "0.19.0", features = [
     "qrcode",
     "markdown"
 ] }
-matrix-sdk-ui = "0.19.0"
-matrix-sdk-sqlite = "0.19.0"
-matrix-sdk-base = "0.19.0"
-matrix-sdk-store-encryption = "0.19.0"
+matrix-sdk-ui = "0.20.0"
+matrix-sdk-sqlite = "0.20.0"
+matrix-sdk-base = "0.20.0"
+matrix-sdk-store-encryption = "0.20.0"
 secrecy = { version = "0.10", features = ["serde"] }
 tokio = { version = "1", features = ["full"] }
-oo7 = "0.6"
+oo7 = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-zbus = "5"
+zbus = "6"
 imbl = "7"
 eyeball = "0.8"
 eyeball-im = "0.9"
-parking_lot = "0.12"
+parking_lot = "0.13"
 url = "2"
-dirs = "6.0.0"
+dirs = "7"
 chrono = "0.4"
 cosmic-text = "0.19"
 open = "5.3.3"
@@ -67,14 +67,13 @@ image = { version = "0.25", features = ["webp"] }
 rand = { version = "0.10.1", features = ["std_rng"] }
 notify-rust = "4.15.0"
 futures = "0.3.32"
-ruma-events = "0.35"
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
 rust-embed = "8"
 unic-langid = "0.9"
 mimalloc = { version = "0.1.50", features = ["secure"] }
-livekit = { version = "0.9", features = ["rustls-tls-native-roots"] }
-ashpd =  { version = "0.13", features = ["location"] }
+livekit = { version = "0.12", features = ["rustls-tls-native-roots"] }
+ashpd =  { version = "0.14", features = ["location"] }
 reqwest = { version = "0.13", features = ["json"] }
 emojis = "0.9"
 rustls = { version = "0.23", features = ["ring"] }
@@ -85,8 +84,8 @@ iced_video_player = { git = "https://github.com/wash2/iced_video_player.git", br
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
-matrix-sdk-test = "0.19.0"
-matrix-sdk = { version = "0.19.0", features = ["testing"] }
+matrix-sdk-test = "0.20.0"
+matrix-sdk = { version = "0.20.0", features = ["testing"] }
 serial_test = "4"
 tempfile = "3"
 wiremock = "0.6.5"

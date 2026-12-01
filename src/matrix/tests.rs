@@ -24,7 +24,7 @@ async fn test_matrix_engine_init() {
 
 #[test]
 fn test_parse_room_image_pack_content() {
-    use ruma_events::room::image_pack::{
+    use matrix_sdk::ruma::events::room::image_pack::{
         ImagePackImage, ImagePackMeta, PackUsage, RoomImagePackEventContent,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -80,7 +80,7 @@ fn test_parse_room_image_pack_content() {
 
 #[test]
 fn test_parse_room_image_pack_content_default_usage() {
-    use ruma_events::room::image_pack::{ImagePackImage, RoomImagePackEventContent};
+    use matrix_sdk::ruma::events::room::image_pack::{ImagePackImage, RoomImagePackEventContent};
     use std::collections::BTreeMap;
 
     let mut images = BTreeMap::new();
@@ -102,7 +102,7 @@ fn test_parse_room_image_pack_content_default_usage() {
 
 #[test]
 fn test_parse_room_image_pack_content_sticker_only_usage() {
-    use ruma_events::room::image_pack::{
+    use matrix_sdk::ruma::events::room::image_pack::{
         ImagePackImage, ImagePackMeta, PackUsage, RoomImagePackEventContent,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -128,7 +128,7 @@ fn test_parse_room_image_pack_content_sticker_only_usage() {
 
 #[test]
 fn test_parse_room_image_pack_content_emoticon_only_usage() {
-    use ruma_events::room::image_pack::{
+    use matrix_sdk::ruma::events::room::image_pack::{
         ImagePackImage, ImagePackMeta, PackUsage, RoomImagePackEventContent,
     };
     use std::collections::{BTreeMap, BTreeSet};
@@ -154,7 +154,9 @@ fn test_parse_room_image_pack_content_emoticon_only_usage() {
 
 #[test]
 fn test_parse_room_image_pack_content_metadata_and_sorting() {
-    use ruma_events::room::image_pack::{ImagePackImage, ImagePackMeta, RoomImagePackEventContent};
+    use matrix_sdk::ruma::events::room::image_pack::{
+        ImagePackImage, ImagePackMeta, RoomImagePackEventContent,
+    };
     use std::collections::BTreeMap;
 
     let mut images = BTreeMap::new();
@@ -196,7 +198,7 @@ fn test_parse_room_image_pack_content_metadata_and_sorting() {
 
 #[test]
 fn test_parse_room_image_pack_content_empty_pack() {
-    use ruma_events::room::image_pack::RoomImagePackEventContent;
+    use matrix_sdk::ruma::events::room::image_pack::RoomImagePackEventContent;
     use std::collections::BTreeMap;
 
     let content = RoomImagePackEventContent::new(BTreeMap::new());
