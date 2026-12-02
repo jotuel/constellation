@@ -1,9 +1,12 @@
+<div align=center>
+  
 ![App icon](../res/const.svg)
 # Constellation
-
 Matrix client built with [libcosmic] and [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk).
+</div>
 
-## Project Status
+![Screenshot of the application][image]
+### Status
 
 Alpha quality software. Usable but you should expect bugs, missing features, and potential breaking changes.
 
@@ -12,9 +15,8 @@ Alpha quality software. Usable but you should expect bugs, missing features, and
 
 The goal is to reach a stable 1.0 release around the same time the underlying libraries reach their stable releases.
 
-![Screenshot of the application][image]
 
-### Recommendations
+#### Recommendations
 
 If you are looking for a more mature Matrix client:
 
@@ -27,4 +29,4 @@ ent for the GNOME desktop.
 [libcosmic]: https://github.com/pop-os/libcosmic
 [matrix-rust-sdk]: https://github.com/matrix-org/matrix-rust-sdk
 [iamb]: https://github.com/ulysses-ao/iamb
-[image]: https://github.com/user-attachments/assets/63c8e994-1641-4651-8d75-b7924b935f97
+[image]: https://github.com/user-attachments/assets/69755f93-6d27-43ab-838d-c196d8396af0
