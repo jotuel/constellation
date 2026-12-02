@@ -201,18 +201,22 @@ impl Constellation {
     ) -> Task<Action<<Constellation as Application>::Message>> {
         Task::perform(
             async move {
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_title("Select files to attach")
-                    .pick_files()
-                    .await;
-
-                let mut paths = Vec::new();
-                if let Some(files) = dialog {
-                    for file in files {
-                        paths.push(file.path().to_path_buf());
+                match cosmic::dialog::file_chooser::open::Dialog::new()
+                    .title("Select files to attach")
+                    .open_files()
+                    .await
+                {
+                    Ok(response) => response
+                        .urls()
+                        .iter()
+                        .filter_map(|url| url.to_file_path().ok())
+                        .collect(),
+                    Err(cosmic::dialog::file_chooser::Error::Cancelled) => Vec::new(),
+                    Err(e) => {
+                        tracing::warn!("Failed to open attachment file chooser: {e}");
+                        Vec::new()
                     }
                 }
-                paths
             },
             |paths| Action::from(Message::AttachmentsSelected(paths)),
         )

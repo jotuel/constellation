@@ -92,15 +92,29 @@ impl Constellation {
         };
         Task::perform(
             async move {
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_file_name(&filename)
+                let response = match cosmic::dialog::file_chooser::save::Dialog::new()
+                    .file_name(filename)
                     .save_file()
-                    .await;
-                let Some(handle) = dialog else {
-                    // User cancelled the chooser — not an error.
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(
+                        cosmic::dialog::file_chooser::Error::Cancelled
+                        | cosmic::dialog::file_chooser::Error::Save(ashpd::Error::Response(
+                            ashpd::desktop::ResponseError::Cancelled,
+                        )),
+                    ) => {
+                        // User cancelled the chooser — not an error.
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e.to_string()),
+                };
+                let Some(url) = response.url() else {
                     return Ok(None);
                 };
-                let path = handle.path().to_path_buf();
+                let path = url
+                    .to_file_path()
+                    .map_err(|()| "Selected save location is not a local file path".to_string())?;
                 let data = matrix
                     .fetch_media(source)
                     .await

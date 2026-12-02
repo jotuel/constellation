@@ -296,11 +296,17 @@ impl State {
             }
             Message::SelectAvatar => Task::perform(
                 async move {
-                    rfd::AsyncFileDialog::new()
-                        .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
-                        .pick_file()
+                    let filter = cosmic::dialog::file_chooser::FileFilter::new("Image")
+                        .glob("*.png")
+                        .glob("*.jpg")
+                        .glob("*.jpeg")
+                        .glob("*.webp");
+                    cosmic::dialog::file_chooser::open::Dialog::new()
+                        .filter(filter)
+                        .open_file()
                         .await
-                        .map(|f| f.path().to_path_buf())
+                        .ok()
+                        .and_then(|res| res.url().to_file_path().ok())
                 },
                 |res| {
                     Action::from(crate::Message::UserSettings(Message::AvatarFileSelected(

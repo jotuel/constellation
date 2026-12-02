@@ -522,12 +522,19 @@ impl super::state::State {
         match message {
             Message::SelectAvatar => Task::perform(
                 async {
-                    rfd::AsyncFileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
-                        .set_title("Select Room Avatar")
-                        .pick_file()
+                    let filter = cosmic::dialog::file_chooser::FileFilter::new("Images")
+                        .glob("*.png")
+                        .glob("*.jpg")
+                        .glob("*.jpeg")
+                        .glob("*.webp")
+                        .glob("*.gif");
+                    cosmic::dialog::file_chooser::open::Dialog::new()
+                        .title("Select Room Avatar")
+                        .filter(filter)
+                        .open_file()
                         .await
-                        .map(|handle| handle.path().to_owned())
+                        .ok()
+                        .and_then(|res| res.url().to_file_path().ok())
                 },
                 |res| {
                     Action::from(crate::Message::RoomSettings(Message::AvatarFileSelected(
@@ -1324,11 +1331,18 @@ impl super::state::State {
             }
             Message::SelectImageFile(state_key) => Task::perform(
                 async {
-                    rfd::AsyncFileDialog::new()
-                        .add_filter("Images", &["png", "webp", "gif", "jpeg", "jpg"])
-                        .pick_file()
+                    let filter = cosmic::dialog::file_chooser::FileFilter::new("Images")
+                        .glob("*.png")
+                        .glob("*.webp")
+                        .glob("*.gif")
+                        .glob("*.jpeg")
+                        .glob("*.jpg");
+                    cosmic::dialog::file_chooser::open::Dialog::new()
+                        .filter(filter)
+                        .open_file()
                         .await
-                        .map(|handle| handle.path().to_owned())
+                        .ok()
+                        .and_then(|res| res.url().to_file_path().ok())
                 },
                 move |res| {
                     Action::from(crate::Message::RoomSettings(Message::ImageFileSelected(
