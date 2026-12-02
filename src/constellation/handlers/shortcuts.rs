@@ -92,7 +92,10 @@ impl Constellation {
                 }
             }
             ShortcutAction::CloseTab => self.handle_close_active_tab(),
-            ShortcutAction::Quit => cosmic::iced::exit(),
+            ShortcutAction::Quit => {
+                self.persist_session_state_sync();
+                cosmic::iced::exit()
+            }
             ShortcutAction::Search => self.handle_search_shortcut(),
             // Copy is performed natively by the focused text widget; the
             // subscription's Ignored gate guarantees we only get here when no
