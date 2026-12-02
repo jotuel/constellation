@@ -105,6 +105,8 @@ fn create_test_app() -> Constellation {
         scroll_thread: Default::default(),
         room_scroll_memory: HashMap::new(),
         pending_room_restore: None,
+        session_state_path: None,
+        session_state_save_deadline: None,
         scroll_generation: 0,
         is_room_list_open: true,
         selected_space: None,
@@ -1589,4 +1591,98 @@ fn test_about_settings_panel_and_menu_action() {
     let _ = app.update(Message::SettingsBack);
     assert_eq!(app.settings_stack, vec![SettingsPanel::App]);
     assert_eq!(app.current_settings_panel(), Some(&SettingsPanel::App));
+}
+
+#[test]
+fn test_session_state_persist_restore_and_logout_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = dir.path().join("session_state.json");
+
+    let room_a: std::sync::Arc<str> = std::sync::Arc::from("!room_a:example.org");
+    let room_b: std::sync::Arc<str> = std::sync::Arc::from("!room_b:example.org");
+
+    // App 1: open two rooms, memorize scroll anchors for both, and persist on exit
+    let mut app1 = create_test_app();
+    app1.session_state_path = Some(state_path.clone());
+    app1.user_id = Some("@alice:example.org".to_string());
+    app1.room_name_cache
+        .insert(room_a.clone(), "General".to_string());
+    app1.room_name_cache
+        .insert(room_b.clone(), "Random".to_string());
+    app1.open_tabs = vec![Tab::Room(room_a.clone()), Tab::Room(room_b.clone())];
+    app1.selected_room = Some(room_b.clone());
+    app1.room_scroll_memory
+        .insert(room_a.clone(), ("$evt_a".to_string(), 14.0));
+    // Active room (room_b) is scrolled away from bottom with measured rows
+    app1.is_timeline_at_bottom = false;
+    app1.last_timeline_offset = 125.0;
+    app1.scroll_main.children = vec![("$evt_b1".to_string(), 0.0), ("$evt_b2".to_string(), 100.0)];
+
+    app1.persist_session_state_sync();
+    assert!(state_path.exists());
+
+    // App 2: different user ignores @alice's saved state
+    let mut app_other = create_test_app();
+    app_other.session_state_path = Some(state_path.clone());
+    let _ = app_other.update(Message::UserReady(
+        Some("@bob:example.org".to_string()),
+        Ok(()),
+    ));
+    assert!(app_other.open_tabs.is_empty());
+    assert_eq!(app_other.selected_room, None);
+
+    // App 3: same user restores tabs, names, active room, and both scroll anchors
+    let mut app2 = create_test_app();
+    app2.session_state_path = Some(state_path.clone());
+    let _ = app2.update(Message::UserReady(
+        Some("@alice:example.org".to_string()),
+        Ok(()),
+    ));
+    assert_eq!(
+        app2.open_tabs,
+        vec![Tab::Room(room_a.clone()), Tab::Room(room_b.clone())]
+    );
+    assert_eq!(app2.selected_room, Some(room_b.clone()));
+    assert_eq!(
+        app2.room_name_cache.get(&room_a).map(String::as_str),
+        Some("General")
+    );
+    assert_eq!(
+        app2.room_scroll_memory.get(&room_a),
+        Some(&("$evt_a".to_string(), 14.0))
+    );
+    assert_eq!(
+        app2.room_scroll_memory.get(&room_b),
+        Some(&("$evt_b2".to_string(), 25.0))
+    );
+    assert_eq!(
+        app2.pending_room_restore,
+        Some(("$evt_b2".to_string(), 25.0))
+    );
+
+    // Cold-start permalink keeps restored tabs without overriding active room
+    let mut app_link = create_test_app();
+    app_link.session_state_path = Some(state_path.clone());
+    app_link.pending_link = Some("https://matrix.to/#/!other:example.org".to_string());
+    let _ = app_link.update(Message::UserReady(
+        Some("@alice:example.org".to_string()),
+        Ok(()),
+    ));
+    assert_eq!(
+        app_link.open_tabs,
+        vec![Tab::Room(room_a.clone()), Tab::Room(room_b.clone())]
+    );
+    assert_eq!(app_link.selected_room, None);
+
+    // Debounced save deadline fires on RestoreTick and clears itself
+    app2.session_state_save_deadline =
+        Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    let _ = app2.handle_update(Message::RestoreTick);
+    assert!(app2.session_state_save_deadline.is_none());
+
+    // Logout removes the persisted file and clears in-memory restore state
+    let _ = app2.handle_logout_finished();
+    assert!(!state_path.exists());
+    assert!(app2.pending_room_restore.is_none());
+    assert!(app2.session_state_save_deadline.is_none());
 }

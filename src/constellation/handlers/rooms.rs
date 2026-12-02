@@ -459,7 +459,9 @@ impl Constellation {
                     self.selected_room = Some(room_id.clone());
                     self.active_thread_root = None;
                     self.rebuild_tab_model();
-                    self.load_room_data(room_id)
+                    let load_task = self.load_room_data(room_id);
+                    let save_task = self.persist_session_state_async();
+                    Task::batch(vec![load_task, save_task])
                 }
             }
             Tab::Thread { room_id, root_id } => {
@@ -521,7 +523,7 @@ impl Constellation {
         }
     }
 
-    pub(super) fn load_room_data(&mut self, room_id: std::sync::Arc<str>) -> Task<Action<Message>> {
+    pub(crate) fn load_room_data(&mut self, room_id: std::sync::Arc<str>) -> Task<Action<Message>> {
         if let Some(room) = self.room_by_id(&room_id)
             && let Some(name) = &room.name
         {
@@ -753,7 +755,9 @@ impl Constellation {
                 };
                 let next_tab = self.open_tabs[next_idx].clone();
                 self.rebuild_tab_model();
-                self.activate_tab(next_tab)
+                let activate_task = self.activate_tab(next_tab);
+                let save_task = self.persist_session_state_async();
+                Task::batch(vec![activate_task, save_task])
             } else {
                 self.open_tabs.clear();
                 self.selected_room = None;
@@ -785,14 +789,16 @@ impl Constellation {
                 self.recompute_timeline_metadata();
                 self.search_query.clear();
                 self.update_filtered_rooms();
-                self.update_title()
+                let title_task = self.update_title();
+                let save_task = self.persist_session_state_async();
+                Task::batch(vec![title_task, save_task])
             }
         } else {
             if let Tab::Search { .. } = &tab_to_close {
                 self.search_results.remove(&tab_to_close);
             }
             self.rebuild_tab_model();
-            Task::none()
+            self.persist_session_state_async()
         }
     }
 

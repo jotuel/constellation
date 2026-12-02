@@ -151,6 +151,10 @@ impl Constellation {
             }
         }
 
+        // Restore previously opened room tabs and scroll anchors before any
+        // cold-start permalink takes precedence.
+        tasks.push(self.restore_session_state());
+
         // Replay a permalink that arrived before the session was restored.
         if let Some(link) = self.pending_link.take()
             && self.matrix.is_some()
@@ -461,6 +465,11 @@ impl Constellation {
         self.room_name_cache.clear();
         self.visited_room_ids.clear();
         self.room_scroll_memory.clear();
+        self.pending_room_restore = None;
+        self.session_state_save_deadline = None;
+        if let Some(path) = &self.session_state_path {
+            crate::constellation::session_state::clear_at(path);
+        }
         self.call_participants.clear();
         self.list_selection = None;
         self.space_nav_model.clear();

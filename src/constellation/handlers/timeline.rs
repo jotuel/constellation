@@ -943,6 +943,9 @@ impl Constellation {
                 self.rebuild_room_index();
                 self.update_filtered_rooms();
                 self.rebuild_space_nav_model();
+                if !self.open_tabs.is_empty() {
+                    self.rebuild_tab_model();
+                }
                 self.update_title()
             }
             matrix::MatrixEvent::TimelineDiff(diff) => self.handle_timeline_diff(diff, false, None),
@@ -1377,6 +1380,9 @@ impl Constellation {
                 self.last_viewport_width = viewport.bounds().width;
                 self.last_viewport_height = viewport.bounds().height;
                 self.is_timeline_at_bottom = is_at_bottom;
+                if self.selected_room.is_some() {
+                    self.schedule_session_state_save();
+                }
             }
             // Keep the measured row snapshot warm so anchors can be decoded
             // whenever a reflow hits.
@@ -1697,6 +1703,9 @@ impl Constellation {
             self.scroll_thread.measure_pending = true;
             tracing::debug!("restore tick: firing thread measure");
             tasks.push(scroll::measure_timeline_task(true, self.scroll_generation));
+        }
+        if self.session_state_save_deadline.is_some_and(|d| now >= d) {
+            tasks.push(self.persist_session_state_async());
         }
         Self::batch_all(tasks)
     }

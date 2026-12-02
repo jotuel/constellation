@@ -18,6 +18,7 @@ pub use app::app;
 mod handlers;
 pub mod keybind;
 pub(crate) mod scroll;
+pub mod session_state;
 mod state;
 mod subscriptions;
 
@@ -335,6 +336,11 @@ pub struct Constellation {
     /// Anchor to restore once the selected room's timeline has been measured;
     /// armed by room selection when memory exists for the room.
     pub(crate) pending_room_restore: Option<scroll::Anchor>,
+    /// Path where opened rooms and scroll anchors are persisted (`None` in unit
+    /// tests unless explicitly set to a tempdir).
+    pub(crate) session_state_path: Option<std::path::PathBuf>,
+    /// Debounce deadline for flushing scroll-position updates to disk.
+    pub(crate) session_state_save_deadline: Option<std::time::Instant>,
     /// Bumped on room switches and timeline resets so in-flight row
     /// measurements can be recognized as stale.
     pub(crate) scroll_generation: u64,

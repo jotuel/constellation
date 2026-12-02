@@ -165,6 +165,11 @@ impl Application for Constellation {
         self.view_app()
     }
 
+    fn on_app_exit(&mut self) -> Option<Self::Message> {
+        self.persist_session_state_sync();
+        None
+    }
+
     fn subscription(&self) -> Subscription<Self::Message> {
         let ipc_sub = self.ipc_subscription();
 
@@ -639,6 +644,8 @@ impl Constellation {
             scroll_thread: Default::default(),
             room_scroll_memory: HashMap::new(),
             pending_room_restore: None,
+            session_state_path: super::session_state::default_path(),
+            session_state_save_deadline: None,
             scroll_generation: 0,
             replying_to: None,
             editing_item: None,
