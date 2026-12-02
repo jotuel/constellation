@@ -703,6 +703,7 @@ pub enum SettingsPanel {
     UserNotifications,
     UserPrivacy,
     UserSessions,
+    UserVerification,
     UserAccount,
     UserPacks,
     Room,
@@ -735,6 +736,7 @@ impl SettingsPanel {
             SettingsPanel::UserNotifications => crate::fl!("user-notifications"),
             SettingsPanel::UserPrivacy => crate::fl!("user-privacy"),
             SettingsPanel::UserSessions => crate::fl!("sessions-and-encryption"),
+            SettingsPanel::UserVerification => crate::fl!("verification"),
             SettingsPanel::UserAccount => crate::fl!("account-and-security"),
             SettingsPanel::UserPacks => crate::fl!("stickers-and-emojis"),
             SettingsPanel::Room => crate::fl!("room-settings"),
@@ -877,6 +879,7 @@ impl Constellation {
                     | SettingsPanel::UserNotifications
                     | SettingsPanel::UserPrivacy
                     | SettingsPanel::UserSessions
+                    | SettingsPanel::UserVerification
                     | SettingsPanel::UserAccount
                     | SettingsPanel::UserPacks
             )

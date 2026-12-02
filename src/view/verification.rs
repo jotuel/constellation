@@ -97,8 +97,9 @@ fn view_request_received(
             )),
         )
         .push(
-            button::standard(crate::fl!("open-settings"))
-                .on_press(Message::OpenSettings(crate::SettingsPanel::UserSessions)),
+            button::standard(crate::fl!("open-settings")).on_press(Message::OpenSettings(
+                crate::SettingsPanel::UserVerification,
+            )),
         );
 
     content.push(header).push(text::body(desc)).push(actions)
@@ -118,8 +119,9 @@ fn view_waiting_for_other_device(
             )),
         )
         .push(
-            button::standard(crate::fl!("open-settings"))
-                .on_press(Message::OpenSettings(crate::SettingsPanel::UserSessions)),
+            button::standard(crate::fl!("open-settings")).on_press(Message::OpenSettings(
+                crate::SettingsPanel::UserVerification,
+            )),
         );
 
     content
@@ -159,8 +161,9 @@ fn view_showing_emojis(
             )),
         )
         .push(
-            button::standard(crate::fl!("open-settings"))
-                .on_press(Message::OpenSettings(crate::SettingsPanel::UserSessions)),
+            button::standard(crate::fl!("open-settings")).on_press(Message::OpenSettings(
+                crate::SettingsPanel::UserVerification,
+            )),
         );
 
     content

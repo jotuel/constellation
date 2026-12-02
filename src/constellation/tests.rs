@@ -963,6 +963,98 @@ fn test_settings_stack_escape_handling() {
 }
 
 #[test]
+fn test_user_verification_subpage_back_and_cancel_navigation() {
+    use crate::settings::user::{Message as UserMsg, VerificationUIState};
+
+    let mut app = create_test_app();
+    app.user_id = Some("@user:matrix.org".to_string());
+
+    // Deep-linking to UserVerification builds [User, UserSessions, UserVerification]
+    app.user_settings.verification_ui_state = VerificationUIState::WaitingForOtherDevice;
+    let _ = app.update(Message::OpenSettings(SettingsPanel::UserVerification));
+    assert_eq!(
+        app.settings_stack,
+        vec![
+            SettingsPanel::User,
+            SettingsPanel::UserSessions,
+            SettingsPanel::UserVerification,
+        ]
+    );
+    assert!(app.is_user_settings_open());
+
+    // Clicking Back cancels verification and returns to UserSessions
+    let _ = app.update(Message::SettingsBack);
+    assert_eq!(
+        app.settings_stack,
+        vec![SettingsPanel::User, SettingsPanel::UserSessions]
+    );
+    assert_eq!(
+        app.user_settings.verification_ui_state,
+        VerificationUIState::None
+    );
+
+    // Re-enter UserVerification and verify Escape also cancels and pops
+    app.user_settings.verification_ui_state =
+        VerificationUIState::ShowingEmojis(vec![("🐶".to_string(), "Dog".to_string())]);
+    let _ = app.update(Message::OpenSettings(SettingsPanel::UserVerification));
+    assert_eq!(
+        app.settings_stack,
+        vec![
+            SettingsPanel::User,
+            SettingsPanel::UserSessions,
+            SettingsPanel::UserVerification,
+        ]
+    );
+    let _ = app.update(Message::ShortcutTriggered(
+        crate::constellation::keybind::ShortcutAction::CloseThread,
+    ));
+    assert_eq!(
+        app.settings_stack,
+        vec![SettingsPanel::User, SettingsPanel::UserSessions]
+    );
+    assert_eq!(
+        app.user_settings.verification_ui_state,
+        VerificationUIState::None
+    );
+
+    // Clicking Cancel on UserVerification cancels and navigates back to UserSessions
+    app.user_settings.verification_ui_state = VerificationUIState::WaitingForOtherDevice;
+    let _ = app.update(Message::OpenSettings(SettingsPanel::UserVerification));
+    let _ = app.update(Message::UserSettings(UserMsg::CancelVerification));
+    assert_eq!(
+        app.settings_stack,
+        vec![SettingsPanel::User, SettingsPanel::UserSessions]
+    );
+    assert_eq!(
+        app.user_settings.verification_ui_state,
+        VerificationUIState::None
+    );
+
+    // Clicking Done/Dismiss on UserVerification clears state and navigates back
+    app.user_settings.verification_ui_state = VerificationUIState::Done;
+    let _ = app.update(Message::OpenSettings(SettingsPanel::UserVerification));
+    let _ = app.update(Message::UserSettings(UserMsg::DismissVerification));
+    assert_eq!(
+        app.settings_stack,
+        vec![SettingsPanel::User, SettingsPanel::UserSessions]
+    );
+    assert_eq!(
+        app.user_settings.verification_ui_state,
+        VerificationUIState::None
+    );
+
+    // Cancelling outside UserVerification (e.g. floating overlay card) keeps Cancelled state
+    let _ = app.update(Message::CloseSettings);
+    app.user_settings.verification_ui_state = VerificationUIState::WaitingForOtherDevice;
+    let _ = app.update(Message::UserSettings(UserMsg::CancelVerification));
+    assert!(app.settings_stack.is_empty());
+    assert_eq!(
+        app.user_settings.verification_ui_state,
+        VerificationUIState::Cancelled
+    );
+}
+
+#[test]
 fn test_room_settings_stack_push_pop_clear() {
     let mut app = create_test_app();
 

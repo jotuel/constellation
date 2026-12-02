@@ -856,6 +856,15 @@ impl Constellation {
                     self.settings_stack = vec![SettingsPanel::Shortcuts];
                 }
             }
+            SettingsPanel::UserVerification => {
+                if self.settings_stack.last() != Some(&SettingsPanel::UserVerification) {
+                    self.settings_stack = vec![
+                        SettingsPanel::User,
+                        SettingsPanel::UserSessions,
+                        SettingsPanel::UserVerification,
+                    ];
+                }
+            }
             SettingsPanel::UserProfile
             | SettingsPanel::UserNotifications
             | SettingsPanel::UserPrivacy
@@ -864,9 +873,7 @@ impl Constellation {
             | SettingsPanel::UserPacks => {
                 if self.settings_stack.first() == Some(&SettingsPanel::User) {
                     if self.settings_stack.last() != Some(panel) {
-                        if self.settings_stack.len() > 1 {
-                            self.settings_stack.pop();
-                        }
+                        self.settings_stack.truncate(1);
                         self.settings_stack.push(panel.clone());
                     }
                 } else {
@@ -935,6 +942,7 @@ impl Constellation {
                 | SettingsPanel::UserNotifications
                 | SettingsPanel::UserPrivacy
                 | SettingsPanel::UserSessions
+                | SettingsPanel::UserVerification
                 | SettingsPanel::UserAccount
                 | SettingsPanel::UserPacks
         ) {
