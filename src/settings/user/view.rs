@@ -584,7 +584,7 @@ impl State {
             return Column::new().into();
         }
 
-        let mut section = settings::section().title(crate::fl!("verification"));
+        let mut section = settings::section();
         match &self.verification_ui_state {
             VerificationUIState::RequestReceived { sender, device_id } => {
                 let desc = if let Some(dev) = device_id {
@@ -896,11 +896,12 @@ impl State {
     }
 
     pub fn view_sessions_page(&self) -> Element<'_, Message> {
-        let col = settings::view_column(vec![
-            self.view_devices(),
-            self.view_verification(),
-            self.view_cross_signing(),
-        ]);
+        let col = settings::view_column(vec![self.view_devices(), self.view_cross_signing()]);
+        self.attach_feedback_messages(col).into()
+    }
+
+    pub fn view_verification_page(&self) -> Element<'_, Message> {
+        let col = settings::view_column(vec![self.view_verification()]);
         self.attach_feedback_messages(col).into()
     }
 

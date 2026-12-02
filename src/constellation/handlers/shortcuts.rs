@@ -80,8 +80,7 @@ impl Constellation {
             }
             ShortcutAction::CloseThread => {
                 if self.settings_stack.len() > 1 {
-                    self.settings_stack.pop();
-                    Task::none()
+                    self.handle_settings_back()
                 } else if !self.settings_stack.is_empty() {
                     self.handle_close_settings()
                 } else if self.active_thread_root.is_some() {

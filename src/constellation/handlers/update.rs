@@ -103,31 +103,54 @@ impl Constellation {
         match message {
             Message::OpenSettings(panel) => Ok(self.handle_open_settings(panel)),
             Message::CloseSettings => Ok(self.handle_close_settings()),
-            Message::SettingsBack => Ok({
-                if self.settings_stack.len() > 1 {
-                    self.settings_stack.pop();
-                }
-                Task::none()
-            }),
+            Message::SettingsBack => Ok(self.handle_settings_back()),
             Message::UserSettings(crate::settings::user::Message::OpenPanel(panel)) => {
                 Ok(self.handle_open_settings(panel))
             }
             Message::UserSettings(msg) => Ok({
-                let was_done = matches!(msg, crate::settings::user::Message::DismissVerification)
+                use crate::settings::user::{Message as UserMsg, VerificationUIState};
+                let is_verify_device = matches!(msg, UserMsg::VerifyDevice(_));
+                let is_incoming_verification =
+                    matches!(msg, UserMsg::IncomingVerificationRequest(_));
+                let is_cancel_verification = matches!(msg, UserMsg::CancelVerification);
+                let is_dismiss_verification = matches!(msg, UserMsg::DismissVerification);
+                let was_done = is_dismiss_verification
                     || matches!(
                         self.user_settings.verification_ui_state,
-                        crate::settings::user::VerificationUIState::Done
+                        VerificationUIState::Done
                     );
                 let task = self.user_settings.update(msg, &self.matrix);
                 if was_done
                     || matches!(
                         self.user_settings.verification_ui_state,
-                        crate::settings::user::VerificationUIState::Done
+                        VerificationUIState::Done
                     )
                 {
                     self.session_verification_prompt = None;
                 }
-                task
+                let on_verification_page =
+                    self.settings_stack.last() == Some(&crate::SettingsPanel::UserVerification);
+                if is_cancel_verification && on_verification_page {
+                    self.user_settings.verification_ui_state = VerificationUIState::None;
+                    if self.settings_stack.len() > 1 {
+                        self.settings_stack.pop();
+                    }
+                    task
+                } else if is_dismiss_verification && on_verification_page {
+                    if self.settings_stack.len() > 1 {
+                        self.settings_stack.pop();
+                    }
+                    task
+                } else if (is_verify_device
+                    || (is_incoming_verification && self.is_user_settings_open()))
+                    && self.user_settings.verification_ui_state != VerificationUIState::None
+                {
+                    let nav_task =
+                        self.handle_open_settings(crate::SettingsPanel::UserVerification);
+                    Task::batch(vec![task, nav_task])
+                } else {
+                    task
+                }
             }),
             Message::RoomSettings(msg) => Ok(match msg {
                 settings::room::Message::OpenPanel(panel) => self.handle_open_settings(panel),
@@ -155,6 +178,46 @@ impl Constellation {
             Message::AppSettingChanged => Ok(self.handle_app_setting_changed()),
             msg => Err(msg),
         }
+    }
+
+    pub(super) fn handle_settings_back(&mut self) -> Task<Action<Message>> {
+        let popped = if self.settings_stack.len() > 1 {
+            self.settings_stack.pop()
+        } else {
+            None
+        };
+
+        if popped == Some(crate::SettingsPanel::UserVerification) {
+            use crate::settings::user::VerificationUIState;
+            match self.user_settings.verification_ui_state {
+                VerificationUIState::RequestReceived { .. }
+                | VerificationUIState::WaitingForOtherDevice
+                | VerificationUIState::ShowingEmojis(_) => {
+                    let task = self.user_settings.update(
+                        crate::settings::user::Message::CancelVerification,
+                        &self.matrix,
+                    );
+                    self.user_settings.verification_ui_state = VerificationUIState::None;
+                    return task;
+                }
+                VerificationUIState::Done => {
+                    self.session_verification_prompt = None;
+                    return self.user_settings.update(
+                        crate::settings::user::Message::DismissVerification,
+                        &self.matrix,
+                    );
+                }
+                VerificationUIState::Cancelled => {
+                    return self.user_settings.update(
+                        crate::settings::user::Message::DismissVerification,
+                        &self.matrix,
+                    );
+                }
+                VerificationUIState::None => {}
+            }
+        }
+
+        Task::none()
     }
 
     fn handle_search_message(

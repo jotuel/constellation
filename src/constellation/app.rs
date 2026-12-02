@@ -255,6 +255,10 @@ impl Constellation {
                 .user_settings
                 .view_sessions_page()
                 .map(Message::UserSettings),
+            SettingsPanel::UserVerification => self
+                .user_settings
+                .view_verification_page()
+                .map(Message::UserSettings),
             SettingsPanel::UserAccount => self
                 .user_settings
                 .view_account_page()
