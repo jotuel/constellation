@@ -60,7 +60,6 @@ dirs = "7"
 chrono = "0.4"
 cosmic-text = "0.19"
 open = "5.3.3"
-rfd = "0.17.2"
 mime = "0.3.17"
 mime_guess = "2.0.5"
 image = { version = "0.25", features = ["webp"] }

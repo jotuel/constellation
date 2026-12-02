@@ -296,12 +296,19 @@ impl State {
             }
             Message::SelectAvatar => Task::perform(
                 async {
-                    rfd::AsyncFileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
-                        .set_title("Select Space Avatar")
-                        .pick_file()
+                    let filter = cosmic::dialog::file_chooser::FileFilter::new("Images")
+                        .glob("*.png")
+                        .glob("*.jpg")
+                        .glob("*.jpeg")
+                        .glob("*.webp")
+                        .glob("*.gif");
+                    cosmic::dialog::file_chooser::open::Dialog::new()
+                        .title("Select Space Avatar")
+                        .filter(filter)
+                        .open_file()
                         .await
-                        .map(|handle| handle.path().to_owned())
+                        .ok()
+                        .and_then(|res| res.url().to_file_path().ok())
                 },
                 |res| {
                     Action::from(crate::Message::SpaceSettings(Message::AvatarFileSelected(
