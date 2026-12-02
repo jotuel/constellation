@@ -5,11 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-02
 
-### Breaking changes
+### New Features
 
-- **Removed `pulldown-cmark` depency** added feature "markdown" to `matrix-rust-sdk` & `libcosmic`. (#563)
+- **Persist opened rooms and scroll positions across restarts** — Opened room tabs, the active room, and per-room scroll positions are now saved per account and restored on startup (#577, #583).
+- **Dedicated Verification subpage** — Device verification in User Settings now opens in a dedicated subpage with back navigation and cancellation handling (#576, #582).
+
+### Bug Fixes
+
+- **`matrix.to` and event permalink navigation** — Fixed message permalink resolution and jumping across rooms, replies, pinned messages, and threads. Constellation now validates room membership, waits for initial pagination when needed, scrolls to and highlights the linked message, and keeps it centered across timeline updates and media loads (#568).
+- **Login, registration, and QR authentication** — Fixed QR code login deadlocks, UIAA registration handling, and OAuth logout cleanup (#575), as well as clean logout/login transitions (#578).
+- **Native COSMIC file chooser** — Replaced `rfd` with `cosmic::dialog::file_chooser` for opening and saving files (#579, #581).
+- **About page icon** — Fixed the missing application icon on the About page (#531).
+- **Security and media file handling** — Restricted file permissions to `0o600` on downloaded media (#537) and temporary video files (#530), and handled mutex lock poisoning gracefully during video playback readiness (#546).
+
+### Performance
+
+- **Faster startup and session restore** — Consolidated session restore into a single pass and switched to a faster SQLite store key derivation (#578).
+- **Concurrent room, space, thread, and media loading** — Fetched room data (#540), space hierarchy and join rules (#542), thread unread counts (#544), and room image pack media (#569) concurrently, and capped timeline search backfill iterations (#543).
+- **Search and autocomplete** — Optimized room search prefix matching (#564) and reduced string allocations in autocomplete filtering (#567).
+
+### Maintenance
+
+- **Dependency updates** — Upgraded `matrix-sdk` to 0.20, `livekit` to 0.12, and updated `libcosmic` (#580); replaced `pulldown-cmark` with the `markdown` features in `matrix-sdk` and `libcosmic` (#563).
 
 ## [0.3.0] - 2026-09-28
 

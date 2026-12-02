@@ -60,6 +60,22 @@
   </recommends>
 
   <releases>
+    <release version="0.4.0" date="2026-12-02" type="development">
+      <url type="details">https://github.com/jotuel/constellation/releases/tag/v0.4.0</url>
+      <description>
+        <p>Fourth alpha release of Constellation.</p>
+        <p>Highlights:</p>
+        <ul>
+          <li>Persist opened room tabs, active room, and scroll positions across restarts</li>
+          <li>Dedicated Verification subpage in User Settings with back and cancel handling</li>
+          <li>Improved matrix.to and in-room message permalink jumping and highlighting</li>
+          <li>Faster single-pass startup restore and concurrent room, space, thread, and media loading</li>
+          <li>Native COSMIC file chooser dialogs</li>
+          <li>Login, QR authentication, and OAuth logout stability fixes</li>
+          <li>Matrix Rust SDK 0.20, LiveKit 0.12, and libcosmic dependency updates</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-09-28" type="development">
       <url type="details">https://github.com/jotuel/constellation/releases/tag/v0.3.0</url>
       <description>
