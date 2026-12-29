@@ -167,12 +167,12 @@ impl crate::Constellation {
         if let Some(cur_room) = &self.selected_room
             && seen.contains(cur_room)
         {
-            if self.is_timeline_at_bottom {
+            if self.main_scroll.is_at_bottom {
                 scroll_anchors.remove(cur_room.as_ref());
             } else if self.active_event_focus.is_none()
                 && let Some(anchor) = crate::constellation::scroll::decode_anchor(
-                    self.last_timeline_offset,
-                    &self.scroll_main.children,
+                    self.main_scroll.last_offset,
+                    &self.main_scroll.tracker.children,
                 )
             {
                 scroll_anchors.insert(cur_room.to_string(), anchor);

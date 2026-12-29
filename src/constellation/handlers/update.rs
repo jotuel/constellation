@@ -25,15 +25,15 @@ impl Constellation {
     ) -> Result<Task<Action<Message>>, Message> {
         match message {
             Message::LoginHomeserverChanged(homeserver) => Ok({
-                self.login_homeserver = homeserver;
+                self.login.homeserver = homeserver;
                 Task::none()
             }),
             Message::LoginUsernameChanged(username) => Ok({
-                self.login_username = username;
+                self.login.username = username;
                 Task::none()
             }),
             Message::LoginPasswordChanged(password) => Ok({
-                self.login_password = password;
+                self.login.password = password;
                 Task::none()
             }),
             Message::SubmitLogin => Ok(self.handle_submit_login()),
@@ -319,8 +319,8 @@ impl Constellation {
             Message::ComposerChanged(text) => Ok(self.handle_composer_changed(text)),
             Message::ComposerAction(action) => Ok(self.handle_composer_action(action)),
             Message::TogglePreview => Ok({
-                self.composer_is_preview = !self.composer_is_preview;
-                if self.composer_is_preview {
+                self.composer.is_preview = !self.composer.is_preview;
+                if self.composer.is_preview {
                     self.fetch_missing_og_previews().unwrap_or_else(Task::none)
                 } else {
                     Task::none()

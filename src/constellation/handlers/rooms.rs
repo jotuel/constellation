@@ -82,8 +82,8 @@ impl Constellation {
         &mut self,
         space_id: Option<std::sync::Arc<str>>,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.needs_layout_scroll_restoration = true;
-        self.needs_threaded_layout_scroll_restoration = true;
+        self.main_scroll.needs_layout_restoration = true;
+        self.thread_scroll.needs_layout_restoration = true;
         self.is_room_list_open = true;
         let parsed = space_id
             .as_deref()
@@ -143,8 +143,8 @@ impl Constellation {
     pub fn handle_close_space_switcher(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.needs_layout_scroll_restoration = true;
-        self.needs_threaded_layout_scroll_restoration = true;
+        self.main_scroll.needs_layout_restoration = true;
+        self.thread_scroll.needs_layout_restoration = true;
         self.is_room_list_open = false;
         self.selected_space = None;
         self.sync_space_nav_activation();
@@ -285,7 +285,7 @@ impl Constellation {
         &mut self,
         event_id: matrix_sdk::ruma::OwnedEventId,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.is_loading_pinned = true;
+        self.panels.is_loading_pinned = true;
         self.unpin_message_task(event_id)
     }
 
@@ -384,7 +384,7 @@ impl Constellation {
         let Some(matrix) = self.matrix.clone() else {
             return Task::none();
         };
-        let mut details = self.pinned_events_details.clone();
+        let mut details = self.panels.pinned_events_details.clone();
         details.retain(|info| info.event_id != event_id.as_str());
 
         Task::perform(
@@ -447,7 +447,7 @@ impl Constellation {
                 if self.selected_room.as_ref() == Some(&room_id) {
                     if self.active_thread_root.is_some() {
                         self.active_thread_root = None;
-                        self.needs_layout_scroll_restoration = true;
+                        self.main_scroll.needs_layout_restoration = true;
                         self.sync_tab_activation();
                         Task::batch(vec![self.update_title(), self.restore_scroll_task()])
                     } else {
@@ -513,9 +513,11 @@ impl Constellation {
     pub(super) fn save_current_room_scroll(&mut self) {
         if let Some(prev_room) = self.selected_room.clone() {
             self.room_scroll_memory.remove(&prev_room);
-            if !self.is_timeline_at_bottom && self.active_event_focus.is_none() {
-                let anchor =
-                    scroll::decode_anchor(self.last_timeline_offset, &self.scroll_main.children);
+            if !self.main_scroll.is_at_bottom && self.active_event_focus.is_none() {
+                let anchor = scroll::decode_anchor(
+                    self.main_scroll.last_offset,
+                    &self.main_scroll.tracker.children,
+                );
                 if let Some(anchor) = anchor {
                     self.room_scroll_memory.insert(prev_room, anchor);
                 }
@@ -537,10 +539,10 @@ impl Constellation {
             self.loading_videos.clear();
         }
         self.timeline_items.clear();
-        self.room_members.clear();
-        self.pinned_events.clear();
-        self.pinned_events_details.clear();
-        self.active_threads.clear();
+        self.panels.room_members.clear();
+        self.panels.pinned_events.clear();
+        self.panels.pinned_events_details.clear();
+        self.panels.active_threads.clear();
         // Message search results are scoped to the previous room;
         // clear them so stale hits don't bleed into the new room. Global
         // search results are also room-context-sensitive (they only run when
@@ -559,8 +561,8 @@ impl Constellation {
         self.pending_event_focus = None;
         self.active_event_focus = None;
         self.highlighted_event = None;
-        let fetch_members_task = if self.show_members_panel {
-            self.is_loading_members = true;
+        let fetch_members_task = if self.panels.show_members {
+            self.panels.is_loading_members = true;
             self.fetch_members_task()
         } else {
             Task::none()
@@ -573,19 +575,19 @@ impl Constellation {
             Task::none()
         };
         self.recompute_timeline_metadata();
-        self.last_timeline_offset = 0.0;
-        self.last_content_height = 0.0;
-        self.last_viewport_width = 0.0;
-        self.last_viewport_height = 0.0;
-        self.needs_scroll_adjustment = false;
+        self.main_scroll.last_offset = 0.0;
+        self.main_scroll.last_content_height = 0.0;
+        self.main_scroll.last_viewport_width = 0.0;
+        self.main_scroll.last_viewport_height = 0.0;
+        self.main_scroll.needs_adjustment = false;
         // Fresh timeline context: drop measured geometry and any in-flight
         // row measurements from the previous room.
         self.scroll_generation += 1;
-        self.scroll_main.reset();
-        self.scroll_thread.reset();
-        self.is_timeline_at_bottom = true;
-        self.is_threaded_timeline_at_bottom = true;
-        self.is_timeline_initialized = false;
+        self.main_scroll.tracker.reset();
+        self.thread_scroll.tracker.reset();
+        self.main_scroll.is_at_bottom = true;
+        self.thread_scroll.is_at_bottom = true;
+        self.main_scroll.is_initialized = false;
         self.is_first_time_joining = false;
         self.visited_room_ids.insert(room_id.clone());
         self.needs_initial_scroll = true;
@@ -620,21 +622,22 @@ impl Constellation {
     }
 
     pub(super) fn setup_thread_timeline(&mut self, root_id: OwnedEventId) -> Task<Action<Message>> {
-        self.needs_layout_scroll_restoration = true;
+        self.main_scroll.needs_layout_restoration = true;
         self.threaded_timeline_items.clear();
-        self.last_threaded_timeline_offset = 0.0;
-        self.last_threaded_content_height = 0.0;
-        self.last_threaded_viewport_width = 0.0;
-        self.last_threaded_viewport_height = 0.0;
-        self.needs_threaded_scroll_adjustment = false;
-        self.scroll_thread.reset();
-        self.is_threaded_timeline_initialized = false;
+        self.thread_scroll.last_offset = 0.0;
+        self.thread_scroll.last_content_height = 0.0;
+        self.thread_scroll.last_viewport_width = 0.0;
+        self.thread_scroll.last_viewport_height = 0.0;
+        self.thread_scroll.needs_adjustment = false;
+        self.thread_scroll.tracker.reset();
+        self.thread_scroll.is_initialized = false;
 
         // Clear local unread counts for the active thread
-        self.thread_unreads
+        self.panels
+            .thread_unreads
             .insert(root_id.clone(), matrix::ThreadUnread::default());
         let root_id_str = root_id.as_str();
-        for item in &mut self.active_threads {
+        for item in &mut self.panels.active_threads {
             if item.event_id == root_id_str {
                 item.num_unread_messages = 0;
                 item.num_unread_notifications = 0;
@@ -671,7 +674,7 @@ impl Constellation {
                         .unwrap_or_else(|| crate::view::UNKNOWN_ROOM.as_str());
                     let mut text = format!("{}: {}", crate::fl!("thread"), room_name);
                     if active_tab.as_ref() != Some(tab)
-                        && let Some(unread) = self.thread_unreads.get(root_id)
+                        && let Some(unread) = self.panels.thread_unreads.get(root_id)
                         && unread.is_unread()
                     {
                         let count = unread.display_count();
@@ -726,13 +729,13 @@ impl Constellation {
             if let Tab::Thread { .. } = tab_to_close {
                 self.active_thread_root = None;
                 self.threaded_timeline_items.clear();
-                self.last_threaded_timeline_offset = 0.0;
-                self.last_threaded_content_height = 0.0;
-                self.last_threaded_viewport_width = 0.0;
-                self.last_threaded_viewport_height = 0.0;
-                self.needs_threaded_scroll_adjustment = false;
-                self.scroll_thread.reset();
-                self.is_threaded_timeline_initialized = false;
+                self.thread_scroll.last_offset = 0.0;
+                self.thread_scroll.last_content_height = 0.0;
+                self.thread_scroll.last_viewport_width = 0.0;
+                self.thread_scroll.last_viewport_height = 0.0;
+                self.thread_scroll.needs_adjustment = false;
+                self.thread_scroll.tracker.reset();
+                self.thread_scroll.is_initialized = false;
             }
             if let Tab::Search { .. } = &tab_to_close {
                 self.active_search = None;
@@ -771,10 +774,10 @@ impl Constellation {
                     self.loading_videos.clear();
                 }
                 self.timeline_items.clear();
-                self.room_members.clear();
-                self.pinned_events.clear();
-                self.pinned_events_details.clear();
-                self.active_threads.clear();
+                self.panels.room_members.clear();
+                self.panels.pinned_events.clear();
+                self.panels.pinned_events_details.clear();
+                self.panels.active_threads.clear();
                 self.message_search_results.clear();
                 self.is_searching_messages = false;
                 self.search_has_more = false;
@@ -990,11 +993,11 @@ impl Constellation {
     }
 
     pub(super) fn handle_open_settings(&mut self, panel: SettingsPanel) -> Task<Action<Message>> {
-        self.needs_layout_scroll_restoration = true;
-        self.needs_threaded_layout_scroll_restoration = true;
-        self.show_members_panel = false;
-        self.show_pinned_panel = false;
-        self.show_active_threads_panel = false;
+        self.main_scroll.needs_layout_restoration = true;
+        self.thread_scroll.needs_layout_restoration = true;
+        self.panels.show_members = false;
+        self.panels.show_pinned = false;
+        self.panels.show_active_threads = false;
         self.creating_room = false;
         self.creating_space = false;
 

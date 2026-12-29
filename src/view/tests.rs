@@ -161,7 +161,7 @@ fn test_view_active_threads_panel_renders_without_panicking() {
 #[test]
 fn test_view_active_threads_panel_renders_loading() {
     let mut constellation = Constellation::mock();
-    constellation.is_loading_active_threads = true;
+    constellation.panels.is_loading_active_threads = true;
     let _element = constellation.view_active_threads_panel();
 }
 
@@ -169,6 +169,7 @@ fn test_view_active_threads_panel_renders_loading() {
 fn test_view_active_threads_panel_renders_with_items() {
     let mut constellation = Constellation::mock();
     constellation
+        .panels
         .active_threads
         .push(crate::matrix::ActiveThreadInfo {
             event_id: "$root1:example.com".to_string(),
@@ -184,6 +185,7 @@ fn test_view_active_threads_panel_renders_with_items() {
             num_unread_mentions: 0,
         });
     constellation
+        .panels
         .active_threads
         .push(crate::matrix::ActiveThreadInfo {
             event_id: "$root2:example.com".to_string(),
@@ -205,6 +207,7 @@ fn test_view_active_threads_panel_renders_with_items() {
 fn test_view_active_threads_panel_renders_with_unread_badge() {
     let mut constellation = Constellation::mock();
     constellation
+        .panels
         .active_threads
         .push(crate::matrix::ActiveThreadInfo {
             event_id: "$root_unread:example.com".to_string(),

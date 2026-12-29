@@ -168,7 +168,7 @@ impl Constellation {
     pub fn handle_toggle_login_mode(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.is_registering_mode = !self.is_registering_mode;
+        self.login.is_registering_mode = !self.login.is_registering_mode;
         self.error = None;
         Task::none()
     }
@@ -177,13 +177,13 @@ impl Constellation {
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
         if let Some(matrix) = &self.matrix {
-            self.is_registering = true;
+            self.login.is_registering = true;
             self.error = None;
             self.sync_status = matrix::SyncStatus::Disconnected;
             let matrix = matrix.clone();
-            let homeserver = self.login_homeserver.clone();
-            let username = self.login_username.clone();
-            let password = std::mem::take(&mut self.login_password);
+            let homeserver = self.login.homeserver.clone();
+            let username = self.login.username.clone();
+            let password = std::mem::take(&mut self.login.password);
 
             Task::perform(
                 async move {
@@ -214,11 +214,11 @@ impl Constellation {
         &mut self,
         res: Result<String, matrix::SyncError>,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.is_registering = false;
+        self.login.is_registering = false;
         match res {
             Ok(user_id) => {
-                self.login_homeserver.clear();
-                self.login_username.clear();
+                self.login.homeserver.clear();
+                self.login.username.clear();
                 self.handle_login_finished(Ok(user_id))
             }
             Err(e) => {
@@ -232,13 +232,13 @@ impl Constellation {
 
     pub fn handle_submit_login(&mut self) -> Task<Action<<Constellation as Application>::Message>> {
         if let Some(matrix) = &self.matrix {
-            self.auth_flow = AuthFlow::Password;
+            self.login.auth_flow = AuthFlow::Password;
             self.error = None;
             self.sync_status = matrix::SyncStatus::Disconnected;
             let matrix = matrix.clone();
-            let homeserver = self.login_homeserver.clone();
-            let username = self.login_username.clone();
-            let password = std::mem::take(&mut self.login_password);
+            let homeserver = self.login.homeserver.clone();
+            let username = self.login.username.clone();
+            let password = std::mem::take(&mut self.login.password);
 
             Task::perform(
                 async move {
@@ -265,12 +265,12 @@ impl Constellation {
         &mut self,
         res: Result<String, matrix::SyncError>,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.auth_flow = AuthFlow::Idle;
+        self.login.auth_flow = AuthFlow::Idle;
         match res {
             Ok(user_id) => {
                 self.user_id = Some(user_id);
                 self.session_generation = self.session_generation.wrapping_add(1);
-                self.login_password.clear();
+                self.login.password.clear();
                 self.error = None;
                 let title_task = self.update_title();
                 let mut tasks = Vec::new();
@@ -348,10 +348,10 @@ impl Constellation {
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
         if let Some(matrix) = &self.matrix {
-            self.auth_flow = AuthFlow::Oidc;
+            self.login.auth_flow = AuthFlow::Oidc;
             self.error = None;
             let matrix = matrix.clone();
-            let homeserver = self.login_homeserver.clone();
+            let homeserver = self.login.homeserver.clone();
             Task::perform(
                 async move {
                     matrix
@@ -375,7 +375,7 @@ impl Constellation {
                 tracing::info!("Opening URL: {}", redact_url(&url));
                 if let Err(e) = open::that(url.as_str()) {
                     tracing::error!("Failed to open browser: {e}");
-                    self.auth_flow = AuthFlow::Idle;
+                    self.login.auth_flow = AuthFlow::Idle;
                     self.set_error(
                         crate::fl!(
                             "error-failed-open-browser",
@@ -387,7 +387,7 @@ impl Constellation {
                 }
             }
             Err(e) => {
-                self.auth_flow = AuthFlow::Idle;
+                self.login.auth_flow = AuthFlow::Idle;
                 // Distinguish "OAuth not supported by this homeserver" from
                 // other failures so the message can guide the user (e.g. use a
                 // password login instead).
@@ -408,7 +408,7 @@ impl Constellation {
         url: Url,
     ) -> Task<Action<<Constellation as Application>::Message>> {
         if let Some(matrix) = &self.matrix {
-            self.auth_flow = AuthFlow::Oidc;
+            self.login.auth_flow = AuthFlow::Oidc;
             self.error = None;
             let matrix = matrix.clone();
             Task::perform(
@@ -484,8 +484,8 @@ impl Constellation {
         self.timeline_items.clear();
         self.threaded_timeline_items.clear();
         self.recompute_timeline_metadata();
-        self.auth_flow = AuthFlow::Idle;
-        self.login_password.clear();
+        self.login.auth_flow = AuthFlow::Idle;
+        self.login.password.clear();
         self.error = None;
         self.selected_space = None;
         self.is_sync_indicator_active = false;
@@ -500,19 +500,19 @@ impl Constellation {
     pub fn handle_start_qr_login(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.auth_flow = AuthFlow::Qr {
+        self.login.auth_flow = AuthFlow::Qr {
             step: QrLoginStep::Initiating,
         };
         self.error = None;
-        self.qr_code_bytes = None;
-        self.qr_check_code_sender = None;
-        self.qr_user_code = None;
-        self.qr_check_code_input.clear();
+        self.login.qr_code_bytes = None;
+        self.login.qr_check_code_sender = None;
+        self.login.qr_user_code = None;
+        self.login.qr_check_code_input.clear();
 
         let Some(matrix) = self.matrix.clone() else {
             return Task::none();
         };
-        let mut hs = self.login_homeserver.trim().to_string();
+        let mut hs = self.login.homeserver.trim().to_string();
         if hs.is_empty() {
             hs = "https://matrix.org".to_string();
         }
@@ -559,11 +559,11 @@ impl Constellation {
     pub fn handle_cancel_qr_login(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.auth_flow = AuthFlow::Idle;
-        self.qr_code_bytes = None;
-        self.qr_check_code_sender = None;
-        self.qr_user_code = None;
-        self.qr_check_code_input.clear();
+        self.login.auth_flow = AuthFlow::Idle;
+        self.login.qr_code_bytes = None;
+        self.login.qr_check_code_sender = None;
+        self.login.qr_user_code = None;
+        self.login.qr_check_code_input.clear();
 
         if let Some(matrix) = self.matrix.clone() {
             Task::perform(async move { matrix.cancel_qr_login().await }, |_| {
@@ -577,7 +577,7 @@ impl Constellation {
     pub fn handle_cancel_oidc_login(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        self.auth_flow = AuthFlow::Idle;
+        self.login.auth_flow = AuthFlow::Idle;
         self.pending_oidc_callback = None;
         if let Some(matrix) = self.matrix.clone() {
             Task::perform(async move { matrix.cancel_oidc_login().await }, |_| {
@@ -595,41 +595,41 @@ impl Constellation {
         use matrix::QrLoginProgress as P;
         match progress {
             P::QrReady(bytes) => {
-                self.qr_code_bytes = Some(bytes);
-                self.auth_flow = AuthFlow::Qr {
+                self.login.qr_code_bytes = Some(bytes);
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::ShowingQr,
                 };
                 Task::none()
             }
             P::QrScanned(sender) => {
-                self.qr_check_code_sender = Some(sender);
-                self.qr_check_code_input.clear();
-                self.auth_flow = AuthFlow::Qr {
+                self.login.qr_check_code_sender = Some(sender);
+                self.login.qr_check_code_input.clear();
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::AwaitingCheckCode,
                 };
                 Task::none()
             }
             P::WaitingForToken { user_code } => {
-                self.qr_user_code = Some(user_code);
-                self.auth_flow = AuthFlow::Qr {
+                self.login.qr_user_code = Some(user_code);
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::Authenticating,
                 };
                 Task::none()
             }
             P::SyncingSecrets => {
-                self.auth_flow = AuthFlow::Qr {
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::SyncingSecrets,
                 };
                 Task::none()
             }
             P::Finished(res) => {
-                self.qr_code_bytes = None;
-                self.qr_check_code_sender = None;
-                self.qr_user_code = None;
-                self.qr_check_code_input.clear();
+                self.login.qr_code_bytes = None;
+                self.login.qr_check_code_sender = None;
+                self.login.qr_user_code = None;
+                self.login.qr_check_code_input.clear();
                 match res {
                     Ok(user_id) => {
-                        self.auth_flow = AuthFlow::Qr {
+                        self.login.auth_flow = AuthFlow::Qr {
                             step: QrLoginStep::Success,
                         };
                         // Sliding sync already started inside the background
@@ -639,7 +639,7 @@ impl Constellation {
                         self.handle_login_finished(Ok(user_id))
                     }
                     Err(e) => {
-                        self.auth_flow = AuthFlow::Qr {
+                        self.login.auth_flow = AuthFlow::Qr {
                             step: QrLoginStep::Error,
                         };
                         self.set_error(
@@ -662,23 +662,23 @@ impl Constellation {
             .filter(|c| c.is_ascii_digit())
             .take(2)
             .collect();
-        self.qr_check_code_input = filtered;
+        self.login.qr_check_code_input = filtered;
         Task::none()
     }
 
     pub fn handle_submit_qr_check_code(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        let Some(sender) = self.qr_check_code_sender.take() else {
+        let Some(sender) = self.login.qr_check_code_sender.take() else {
             return Task::none();
         };
-        let code_str = std::mem::take(&mut self.qr_check_code_input);
+        let code_str = std::mem::take(&mut self.login.qr_check_code_input);
         // Parse the two-digit check code; on failure, surface an error and
         // return to the QR-display step so the user can retry.
         let parsed: Result<u8, _> = code_str.parse();
         match parsed {
             Ok(code) => {
-                self.auth_flow = AuthFlow::Qr {
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::Authenticating,
                 };
                 Task::perform(async move { sender.send(code).await }, |res| match res {
@@ -691,7 +691,7 @@ impl Constellation {
             }
             Err(_) => {
                 self.set_error(crate::fl!("login-qr-check-code-invalid").to_string());
-                self.auth_flow = AuthFlow::Qr {
+                self.login.auth_flow = AuthFlow::Qr {
                     step: QrLoginStep::ShowingQr,
                 };
                 Task::none()

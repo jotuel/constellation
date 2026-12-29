@@ -72,6 +72,39 @@ pub(crate) enum PendingReflow {
     Ratio(f32),
 }
 
+/// Complete per-timeline scroll & viewport state (instantiated once for the
+/// main timeline and once for the threaded timeline).
+#[derive(Debug)]
+pub(crate) struct TimelineScrollState {
+    pub last_offset: f32,
+    pub needs_restoration: bool,
+    pub is_at_bottom: bool,
+    pub is_initialized: bool,
+    pub last_content_height: f32,
+    pub last_viewport_width: f32,
+    pub last_viewport_height: f32,
+    pub needs_layout_restoration: bool,
+    pub needs_adjustment: bool,
+    pub tracker: ScrollTracker,
+}
+
+impl Default for TimelineScrollState {
+    fn default() -> Self {
+        Self {
+            last_offset: 0.0,
+            needs_restoration: false,
+            is_at_bottom: true,
+            is_initialized: false,
+            last_content_height: 0.0,
+            last_viewport_width: 0.0,
+            last_viewport_height: 0.0,
+            needs_layout_restoration: false,
+            needs_adjustment: false,
+            tracker: ScrollTracker::default(),
+        }
+    }
+}
+
 /// Per-timeline scroll bookkeeping for anchored scrolling.
 #[derive(Debug, Default)]
 pub(crate) struct ScrollTracker {
@@ -322,9 +355,9 @@ pub(crate) fn measure_timeline_task(is_thread: bool, generation: u64) -> Task<Ac
 /// Access the tracker for the given timeline.
 pub(crate) fn tracker_mut(app: &mut crate::Constellation, is_thread: bool) -> &mut ScrollTracker {
     if is_thread {
-        &mut app.scroll_thread
+        &mut app.thread_scroll.tracker
     } else {
-        &mut app.scroll_main
+        &mut app.main_scroll.tracker
     }
 }
 

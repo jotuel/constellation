@@ -521,7 +521,7 @@ impl Constellation {
             AutocompleteTrigger::Member { needle } => {
                 let is_needle_ascii = needle.is_ascii();
                 let needle_lower_fallback = (!is_needle_ascii).then(|| needle.to_lowercase());
-                for member in &self.room_members {
+                for member in &self.panels.room_members {
                     let matches = if needle.is_empty() {
                         true
                     } else {

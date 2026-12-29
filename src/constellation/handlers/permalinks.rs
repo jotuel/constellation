@@ -213,7 +213,7 @@ impl Constellation {
         self.pending_event_focus = Some(event_id);
         self.needs_initial_scroll = false;
         self.pending_room_restore = None;
-        self.scroll_main.end_snap_scheduled = false;
+        self.main_scroll.tracker.end_snap_scheduled = false;
     }
 
     /// Validate that the user is a joined member of `room_id` before opening an
@@ -273,9 +273,9 @@ impl Constellation {
                     self.open_tabs.push(tab.clone());
                 }
                 tasks.push(self.activate_tab(tab));
-                self.needs_layout_scroll_restoration = false;
+                self.main_scroll.needs_layout_restoration = false;
             }
-            if !self.is_timeline_initialized
+            if !self.main_scroll.is_initialized
                 && (self.needs_initial_scroll || self.pending_event_focus.is_some())
             {
                 self.set_pending_event_focus(event_id);
@@ -313,18 +313,18 @@ impl Constellation {
                 self.highlighted_event = Some(event_id.clone());
                 self.pending_event_focus = Some(event_id);
                 self.is_loading_more = false;
-                self.is_timeline_initialized = false;
-                self.is_timeline_at_bottom = false;
+                self.main_scroll.is_initialized = false;
+                self.main_scroll.is_at_bottom = false;
                 self.needs_initial_scroll = false;
-                self.needs_scroll_restoration = false;
+                self.main_scroll.needs_restoration = false;
                 self.pending_room_restore = None;
                 self.timeline_items.clear();
                 self.recompute_timeline_metadata();
-                self.scroll_main.reset();
+                self.main_scroll.tracker.reset();
                 self.scroll_generation += 1;
-                self.last_timeline_offset = 0.0;
-                self.last_content_height = 0.0;
-                self.last_viewport_height = 0.0;
+                self.main_scroll.last_offset = 0.0;
+                self.main_scroll.last_content_height = 0.0;
+                self.main_scroll.last_viewport_height = 0.0;
                 Task::none()
             }
             Err(e) => {
@@ -364,14 +364,14 @@ impl Constellation {
         // timeline, and the existing initial-scroll path snaps to the end.
         self.timeline_items.clear();
         self.recompute_timeline_metadata();
-        self.scroll_main.reset();
+        self.main_scroll.tracker.reset();
         self.scroll_generation += 1;
-        self.is_timeline_initialized = false;
-        self.is_timeline_at_bottom = true;
+        self.main_scroll.is_initialized = false;
+        self.main_scroll.is_at_bottom = true;
         self.needs_initial_scroll = true;
-        self.last_timeline_offset = 0.0;
-        self.last_content_height = 0.0;
-        self.last_viewport_height = 0.0;
+        self.main_scroll.last_offset = 0.0;
+        self.main_scroll.last_content_height = 0.0;
+        self.main_scroll.last_viewport_height = 0.0;
         Task::none()
     }
 

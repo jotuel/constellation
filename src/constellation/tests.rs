@@ -28,15 +28,14 @@ fn create_test_app() -> Constellation {
         open_link_dialog: None,
         pending_alias_op: None,
         timeline_items: eyeball_im::Vector::new(),
-        composer_content: cosmic::widget::text_editor::Content::new(),
-        composer_preview_events: Vec::new(),
-        composer_preview_markdown: Vec::new(),
-        composer_preview_links: Vec::new(),
-        composer_is_preview: false,
-        composer_attachments: Vec::new(),
+        composer: ComposerState::default(),
         user_id: None,
-        media_cache: std::collections::HashMap::new(),
-        og_cache: std::collections::HashMap::new(),
+        media_cache: crate::utils::cache::BoundedCache::with_capacity(
+            crate::utils::cache::MEDIA_CACHE_CAPACITY,
+        ),
+        og_cache: crate::utils::cache::BoundedCache::with_capacity(
+            crate::utils::cache::OG_CACHE_CAPACITY,
+        ),
         #[cfg(feature = "video-player")]
         video_cache: std::collections::HashMap::new(),
         #[cfg(feature = "video-player")]
@@ -52,16 +51,7 @@ fn create_test_app() -> Constellation {
         identity_violations: Vec::new(),
         error: None,
         error_autoclose_deadline: None,
-        login_homeserver: String::new(),
-        login_username: String::new(),
-        login_password: String::new(),
-        auth_flow: AuthFlow::Idle,
-        qr_code_bytes: None,
-        qr_check_code_sender: None,
-        qr_user_code: None,
-        qr_check_code_input: String::new(),
-        is_registering_mode: false,
-        is_registering: false,
+        login: LoginState::default(),
         is_initializing: false,
         session_generation: 0,
         is_sync_indicator_active: false,
@@ -85,24 +75,8 @@ fn create_test_app() -> Constellation {
         visited_room_ids: std::collections::HashSet::new(),
         is_first_time_joining: false,
         needs_initial_scroll: false,
-        needs_scroll_restoration: false,
-        needs_threaded_scroll_restoration: false,
-        is_timeline_at_bottom: true,
-        is_threaded_timeline_at_bottom: true,
-        is_timeline_initialized: false,
-        is_threaded_timeline_initialized: false,
-        last_content_height: 0.0,
-        last_threaded_content_height: 0.0,
-        last_viewport_width: 0.0,
-        last_viewport_height: 0.0,
-        last_threaded_viewport_width: 0.0,
-        last_threaded_viewport_height: 0.0,
-        needs_layout_scroll_restoration: false,
-        needs_threaded_layout_scroll_restoration: false,
-        needs_scroll_adjustment: false,
-        needs_threaded_scroll_adjustment: false,
-        scroll_main: Default::default(),
-        scroll_thread: Default::default(),
+        main_scroll: scroll::TimelineScrollState::default(),
+        thread_scroll: scroll::TimelineScrollState::default(),
         room_scroll_memory: HashMap::new(),
         pending_room_restore: None,
         session_state_path: None,
@@ -121,11 +95,7 @@ fn create_test_app() -> Constellation {
         active_thread_root: None,
         threaded_timeline_items: eyeball_im::Vector::new(),
         is_loading_more: false,
-        replying_to: None,
-        editing_item: None,
         call_participants: HashMap::new(),
-        last_timeline_offset: Default::default(),
-        last_threaded_timeline_offset: Default::default(),
         fullscreen_image: None,
         emoji_search_query: String::new(),
         selected_emoji_group: None,
@@ -140,17 +110,7 @@ fn create_test_app() -> Constellation {
         thread_counts: std::collections::HashMap::new(),
         event_id_to_index: std::collections::HashMap::new(),
         thread_root_to_last_index: std::collections::HashMap::new(),
-        show_pinned_panel: false,
-        is_loading_pinned: false,
-        pinned_events: std::collections::HashSet::new(),
-        pinned_events_details: Vec::new(),
-        show_members_panel: false,
-        room_members: Vec::new(),
-        is_loading_members: false,
-        show_active_threads_panel: false,
-        is_loading_active_threads: false,
-        active_threads: Vec::new(),
-        thread_unreads: std::collections::HashMap::new(),
+        panels: SidePanelsState::default(),
         panes: create_main_panes(DEFAULT_SIDEBAR_RATIO),
         keybinds: crate::constellation::keybind::Bindings::defaults(),
         shortcuts: crate::settings::shortcuts::State::default(),
@@ -586,8 +546,8 @@ fn test_dnd_data_received_uri_list() {
 
     let _ = app.update(Message::DndDataReceived("text/uri-list".to_string(), data));
 
-    assert_eq!(app.composer_attachments.len(), 1);
-    assert_eq!(app.composer_attachments[0], temp_file_path);
+    assert_eq!(app.composer.attachments.len(), 1);
+    assert_eq!(app.composer.attachments[0], temp_file_path);
 }
 
 fn space_room(id: &str, name: Option<&str>) -> matrix::RoomData {
@@ -1614,9 +1574,10 @@ fn test_session_state_persist_restore_and_logout_cleanup() {
     app1.room_scroll_memory
         .insert(room_a.clone(), ("$evt_a".to_string(), 14.0));
     // Active room (room_b) is scrolled away from bottom with measured rows
-    app1.is_timeline_at_bottom = false;
-    app1.last_timeline_offset = 125.0;
-    app1.scroll_main.children = vec![("$evt_b1".to_string(), 0.0), ("$evt_b2".to_string(), 100.0)];
+    app1.main_scroll.is_at_bottom = false;
+    app1.main_scroll.last_offset = 125.0;
+    app1.main_scroll.tracker.children =
+        vec![("$evt_b1".to_string(), 0.0), ("$evt_b2".to_string(), 100.0)];
 
     app1.persist_session_state_sync();
     assert!(state_path.exists());

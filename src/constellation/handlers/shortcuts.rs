@@ -41,19 +41,19 @@ impl Constellation {
                 // must be proactive: decode the anchor now, then measure once
                 // the rebuilt layout has settled and scroll back.
                 self.core.nav_bar_toggle();
-                self.needs_layout_scroll_restoration = true;
-                self.needs_threaded_layout_scroll_restoration = true;
+                self.main_scroll.needs_layout_restoration = true;
+                self.thread_scroll.needs_layout_restoration = true;
                 let tasks = vec![self.restore_scroll_task()];
-                if !self.is_timeline_at_bottom && self.active_event_focus.is_none() {
+                if !self.main_scroll.is_at_bottom && self.active_event_focus.is_none() {
                     let plan = scroll::plan_reflow(
-                        self.last_timeline_offset,
-                        &self.scroll_main.children,
-                        self.scroll_main.children_content_height,
-                        self.scroll_main.children_content_height.max(1.0),
+                        self.main_scroll.last_offset,
+                        &self.main_scroll.tracker.children,
+                        self.main_scroll.tracker.children_content_height,
+                        self.main_scroll.tracker.children_content_height.max(1.0),
                     );
                     if let Some(plan) = plan {
                         tracing::debug!("space switcher toggle: arming anchored restore");
-                        let tracker = &mut self.scroll_main;
+                        let tracker = &mut self.main_scroll.tracker;
                         tracker.pending_reflow = Some(plan);
                         tracker.expect_relayout = true;
                         tracker.reflow_attempts = 0;
@@ -61,12 +61,12 @@ impl Constellation {
                         tracker.measure_deadline =
                             Some(std::time::Instant::now() + std::time::Duration::from_millis(90));
                     }
-                } else if self.is_timeline_at_bottom {
+                } else if self.main_scroll.is_at_bottom {
                     // At the bottom of the loaded window: after the remount,
                     // re-snap to the end. No measurement needed at all.
                     tracing::debug!("space switcher toggle: arming end resnap");
-                    self.scroll_main.end_snap_scheduled = true;
-                    self.scroll_main.end_snap_deadline =
+                    self.main_scroll.tracker.end_snap_scheduled = true;
+                    self.main_scroll.tracker.end_snap_deadline =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(120));
                 }
                 Task::batch(tasks)
@@ -122,16 +122,16 @@ impl Constellation {
     /// Close the context drawer; shared by `Message::CloseSettings` and the
     /// "Toggle … Settings" shortcuts.
     pub(super) fn handle_close_settings(&mut self) -> Task<Action<Message>> {
-        self.needs_layout_scroll_restoration = true;
-        self.needs_threaded_layout_scroll_restoration = true;
+        self.main_scroll.needs_layout_restoration = true;
+        self.thread_scroll.needs_layout_restoration = true;
         self.settings_stack.clear();
         self.core.set_show_context(false);
-        self.show_members_panel = false;
-        self.show_pinned_panel = false;
-        self.show_active_threads_panel = false;
-        self.room_members.clear();
-        self.pinned_events_details.clear();
-        self.active_threads.clear();
+        self.panels.show_members = false;
+        self.panels.show_pinned = false;
+        self.panels.show_active_threads = false;
+        self.panels.room_members.clear();
+        self.panels.pinned_events_details.clear();
+        self.panels.active_threads.clear();
         Task::batch(vec![self.update_title(), self.restore_scroll_task()])
     }
 
@@ -150,17 +150,20 @@ impl Constellation {
     fn handle_scroll_shortcut(&mut self, up: bool) -> Task<Action<Message>> {
         let is_thread = self.active_thread_root.is_some();
         if !is_thread {
-            self.scroll_main.keep_jump_centered = None;
-            self.scroll_main.pending_jump = None;
+            self.main_scroll.tracker.keep_jump_centered = None;
+            self.main_scroll.tracker.pending_jump = None;
         }
         let id = crate::timeline_id(is_thread);
         let (offset, viewport_height) = if is_thread {
             (
-                self.last_threaded_timeline_offset,
-                self.last_threaded_viewport_height,
+                self.thread_scroll.last_offset,
+                self.thread_scroll.last_viewport_height,
             )
         } else {
-            (self.last_timeline_offset, self.last_viewport_height)
+            (
+                self.main_scroll.last_offset,
+                self.main_scroll.last_viewport_height,
+            )
         };
 
         let page = if viewport_height > 1.0 {

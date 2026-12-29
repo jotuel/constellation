@@ -176,6 +176,97 @@ pub fn create_main_panes(ratio: f32) -> cosmic::widget::pane_grid::State<MainPan
     cosmic::widget::pane_grid::State::with_configuration(pane_config)
 }
 
+/// Message composer, markdown preview, attachment, reply, and edit state.
+pub(crate) struct ComposerState {
+    pub(crate) content: cosmic::widget::text_editor::Content,
+    pub(crate) preview_events: Vec<PreviewEvent>,
+    pub(crate) preview_markdown: Vec<cosmic::widget::markdown::Item>,
+    pub(crate) preview_links: Vec<(String, String)>,
+    pub(crate) is_preview: bool,
+    pub(crate) attachments: Vec<std::path::PathBuf>,
+    pub(crate) replying_to: Option<ConstellationItem>,
+    pub(crate) editing_item: Option<ConstellationItem>,
+}
+
+impl Default for ComposerState {
+    fn default() -> Self {
+        Self {
+            content: cosmic::widget::text_editor::Content::new(),
+            preview_events: Vec::new(),
+            preview_markdown: Vec::new(),
+            preview_links: Vec::new(),
+            is_preview: false,
+            attachments: Vec::new(),
+            replying_to: None,
+            editing_item: None,
+        }
+    }
+}
+
+/// Room side-panel visibility, loading flags, and fetched data (pinned messages,
+/// room members, and active threads).
+#[derive(Default)]
+pub(crate) struct SidePanelsState {
+    pub(crate) show_pinned: bool,
+    pub(crate) is_loading_pinned: bool,
+    pub(crate) pinned_events: std::collections::HashSet<matrix_sdk::ruma::OwnedEventId>,
+    pub(crate) pinned_events_details: Vec<matrix::PinnedEventInfo>,
+    pub(crate) show_members: bool,
+    pub(crate) room_members: Vec<matrix::RoomMemberInfo>,
+    pub(crate) is_loading_members: bool,
+    pub(crate) show_active_threads: bool,
+    pub(crate) is_loading_active_threads: bool,
+    pub(crate) active_threads: Vec<matrix::ActiveThreadInfo>,
+    pub(crate) thread_unreads:
+        std::collections::HashMap<matrix_sdk::ruma::OwnedEventId, matrix::ThreadUnread>,
+}
+
+/// Login, registration, and QR-login flow state.
+pub(crate) struct LoginState {
+    pub(crate) homeserver: String,
+    pub(crate) username: String,
+    pub(crate) password: String,
+    pub(crate) auth_flow: AuthFlow,
+    /// Raw MSC4108 QR payload bytes to render during `QrLoginStep::ShowingQr`.
+    pub(crate) qr_code_bytes: Option<Vec<u8>>,
+    /// Held while `QrLoginStep::AwaitingCheckCode`: the user submits the
+    /// two-digit code via this sender.
+    pub(crate) qr_check_code_sender:
+        Option<matrix_sdk::authentication::oauth::qrcode::CheckCodeSender>,
+    /// The user code to display during `WaitingForToken`, if any.
+    pub(crate) qr_user_code: Option<String>,
+    /// Buffer for the check-code text input.
+    pub(crate) qr_check_code_input: String,
+    pub(crate) is_registering_mode: bool,
+    pub(crate) is_registering: bool,
+}
+
+impl Default for LoginState {
+    fn default() -> Self {
+        Self {
+            homeserver: String::new(),
+            username: String::new(),
+            password: String::new(),
+            auth_flow: AuthFlow::Idle,
+            qr_code_bytes: None,
+            qr_check_code_sender: None,
+            qr_user_code: None,
+            qr_check_code_input: String::new(),
+            is_registering_mode: false,
+            is_registering: false,
+        }
+    }
+}
+
+impl LoginState {
+    pub(crate) fn with_default_homeserver() -> Self {
+        Self {
+            homeserver: "https://matrix.org".to_string(),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SessionVerificationPrompt {
     pub(crate) target_device_id: Option<std::sync::Arc<str>>,
@@ -226,15 +317,10 @@ pub struct Constellation {
     /// whether to open the room, join it, or open an event in it.
     pub(crate) pending_alias_op: Option<PendingAliasOp>,
     pub(crate) timeline_items: Vector<ConstellationItem>,
-    pub(crate) composer_content: cosmic::widget::text_editor::Content,
-    pub(crate) composer_preview_events: Vec<PreviewEvent>,
-    pub(crate) composer_preview_markdown: Vec<cosmic::widget::markdown::Item>,
-    pub(crate) composer_preview_links: Vec<(String, String)>,
-    pub(crate) composer_is_preview: bool,
-    pub(crate) composer_attachments: Vec<std::path::PathBuf>,
+    pub(crate) composer: ComposerState,
     pub(crate) user_id: Option<String>,
-    pub(crate) media_cache: HashMap<String, image::Handle>,
-    pub(crate) og_cache: HashMap<String, crate::utils::og::OgState>,
+    pub(crate) media_cache: crate::utils::cache::BoundedCache<String, image::Handle>,
+    pub(crate) og_cache: crate::utils::cache::BoundedCache<String, crate::utils::og::OgState>,
     /// Loaded in-app video players, keyed by mxc URL. Only populated when the
     /// `video-player` feature is enabled.
     #[cfg(feature = "video-player")]
@@ -252,22 +338,7 @@ pub struct Constellation {
     pub(crate) invite_to_room_id: String,
     pub(crate) error: Option<String>,
     pub(crate) error_autoclose_deadline: Option<std::time::Instant>,
-    pub(crate) login_homeserver: String,
-    pub(crate) login_username: String,
-    pub(crate) login_password: String,
-    pub(crate) auth_flow: AuthFlow,
-    /// Raw MSC4108 QR payload bytes to render during `QrLoginStep::ShowingQr`.
-    pub(crate) qr_code_bytes: Option<Vec<u8>>,
-    /// Held while `QrLoginStep::AwaitingCheckCode`: the user submits the
-    /// two-digit code via this sender.
-    pub(crate) qr_check_code_sender:
-        Option<matrix_sdk::authentication::oauth::qrcode::CheckCodeSender>,
-    /// The user code to display during `WaitingForToken`, if any.
-    pub(crate) qr_user_code: Option<String>,
-    /// Buffer for the check-code text input.
-    pub(crate) qr_check_code_input: String,
-    pub(crate) is_registering_mode: bool,
-    pub(crate) is_registering: bool,
+    pub(crate) login: LoginState,
     pub(crate) is_initializing: bool,
     /// Monotonically incremented across login/logout transitions so iced tears
     /// down and recreates `sync_subscription` against the new `Client` /
@@ -275,8 +346,6 @@ pub struct Constellation {
     pub(crate) session_generation: u64,
     pub(crate) is_sync_indicator_active: bool,
     pub(crate) is_loading_more: bool,
-    pub(crate) last_timeline_offset: f32,
-    pub(crate) last_threaded_timeline_offset: f32,
     pub(crate) search_query: String,
     pub(crate) is_search_active: bool,
     pub(crate) search_suggestions: Vec<SearchSuggestion>,
@@ -311,25 +380,9 @@ pub struct Constellation {
     pub(crate) visited_room_ids: std::collections::HashSet<std::sync::Arc<str>>,
     pub(crate) is_first_time_joining: bool,
     pub(crate) needs_initial_scroll: bool,
-    pub(crate) needs_scroll_restoration: bool,
-    pub(crate) needs_threaded_scroll_restoration: bool,
-    pub(crate) is_timeline_at_bottom: bool,
-    pub(crate) is_threaded_timeline_at_bottom: bool,
-    pub(crate) is_timeline_initialized: bool,
-    pub(crate) is_threaded_timeline_initialized: bool,
-    pub(crate) last_content_height: f32,
-    pub(crate) last_threaded_content_height: f32,
-    pub(crate) last_viewport_width: f32,
-    pub(crate) last_viewport_height: f32,
-    pub(crate) last_threaded_viewport_width: f32,
-    pub(crate) last_threaded_viewport_height: f32,
-    pub(crate) needs_layout_scroll_restoration: bool,
-    pub(crate) needs_threaded_layout_scroll_restoration: bool,
-    pub(crate) needs_scroll_adjustment: bool,
-    pub(crate) needs_threaded_scroll_adjustment: bool,
-    /// Anchored-scroll bookkeeping for the main and threaded timelines.
-    pub(crate) scroll_main: scroll::ScrollTracker,
-    pub(crate) scroll_thread: scroll::ScrollTracker,
+    /// Complete per-timeline scroll, viewport, and anchored-reflow state.
+    pub(crate) main_scroll: scroll::TimelineScrollState,
+    pub(crate) thread_scroll: scroll::TimelineScrollState,
     /// Last scroll anchor per room (`Arc<str>` room id), captured when
     /// leaving a non-bottom room so returning to it restores the position.
     pub(crate) room_scroll_memory: HashMap<std::sync::Arc<str>, scroll::Anchor>,
@@ -344,8 +397,6 @@ pub struct Constellation {
     /// Bumped on room switches and timeline resets so in-flight row
     /// measurements can be recognized as stale.
     pub(crate) scroll_generation: u64,
-    pub(crate) replying_to: Option<ConstellationItem>,
-    pub(crate) editing_item: Option<ConstellationItem>,
     pub(crate) is_room_list_open: bool,
     pub(crate) selected_space: Option<OwnedRoomId>,
     /// libcosmic nav bar model listing "All rooms" plus every joined space.
@@ -384,18 +435,7 @@ pub struct Constellation {
     pub(crate) event_id_to_index: std::collections::HashMap<matrix_sdk::ruma::OwnedEventId, usize>,
     pub(crate) thread_root_to_last_index:
         std::collections::HashMap<matrix_sdk::ruma::OwnedEventId, usize>,
-    pub(crate) show_pinned_panel: bool,
-    pub(crate) is_loading_pinned: bool,
-    pub(crate) pinned_events: std::collections::HashSet<matrix_sdk::ruma::OwnedEventId>,
-    pub(crate) pinned_events_details: Vec<matrix::PinnedEventInfo>,
-    pub(crate) show_members_panel: bool,
-    pub(crate) room_members: Vec<matrix::RoomMemberInfo>,
-    pub(crate) is_loading_members: bool,
-    pub(crate) show_active_threads_panel: bool,
-    pub(crate) is_loading_active_threads: bool,
-    pub(crate) active_threads: Vec<matrix::ActiveThreadInfo>,
-    pub(crate) thread_unreads:
-        std::collections::HashMap<matrix_sdk::ruma::OwnedEventId, matrix::ThreadUnread>,
+    pub(crate) panels: SidePanelsState,
     pub(crate) panes: cosmic::widget::pane_grid::State<MainPane>,
     pub(crate) sidebar_ratio: f32,
     /// Active keyboard bindings (defaults + user overrides).
