@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Bug Fixes
+
+- **Hardened URL preview fetching** — Direct OpenGraph preview fallback now streams responses with strict size caps (5 MB for images, 512 KB for HTML) and blocks requests and redirects targeting loopback, private, link-local, or local-network addresses.
+- **Non-GStreamer build warnings** — Fixed compiler warnings when building without the optional `video-player` feature (`--no-default-features`).
+
+### Performance
+
+- **Bounded media and link-preview caches** — Capped in-memory image handle and URL preview caches to prevent unbounded memory growth during long sessions.
+- **Pooled HTTP client for URL previews** — Reused a single shared HTTP client across OpenGraph preview and image fetches instead of creating a new client per request.
+- **Precomputed login QR code** — Computed the QR code matrix once instead of re-encoding it on every frame redraw.
+
 ## [0.4.0] - 2026-12-02
 
 ### New Features
