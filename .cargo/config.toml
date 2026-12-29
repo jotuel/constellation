@@ -24,6 +24,9 @@ rustflags = ["-C", "link-arg=-Wl,--no-keep-memory"]
 [cache]
 auto-clean-frequency = "1 day"
 
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 opt-level = 3
 lto = true
