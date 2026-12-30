@@ -60,6 +60,21 @@
   </recommends>
 
   <releases>
+    <release version="0.5.0" date="2026-12-30" type="development">
+      <url type="details">https://github.com/jotuel/constellation/releases/tag/v0.5.0</url>
+      <description>
+        <p>Fifth alpha release of Constellation.</p>
+        <p>Highlights:</p>
+        <ul>
+          <li>Persist space and room avatars in a bounded per-account filesystem cache for instant startup rendering</li>
+          <li>Doubled maximum message bubble width for better readability on wider screens</li>
+          <li>Fixed clicking images in chat not displaying the fullscreen image preview overlay</li>
+          <li>Hardened URL preview fetching with SSRF protection, response size caps, and a pooled HTTP client</li>
+          <li>Bounded in-memory media and URL preview caches and precomputed login QR codes</li>
+          <li>Updated libcosmic and rustls dependencies</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-02" type="development">
       <url type="details">https://github.com/jotuel/constellation/releases/tag/v0.4.0</url>
       <description>

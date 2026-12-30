@@ -5,10 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-30
+
+### New Features
+
+- **Filesystem cache for space and room avatars** — Space and room avatars are now persisted per account under the XDG cache directory with `0o600` file permissions and automatic LRU eviction, so avatars render immediately on startup without re-downloading from the homeserver and are cleared on logout (#585).
+- **Wider message bubbles** — Doubled the maximum message, sticker, and state bubble width from `600px` to `1200px` for better readability on larger displays.
 
 ### Bug Fixes
 
+- **Fullscreen image preview overlay** — Fixed clicking an image, sticker, or custom emoji in chat failing to display the enlarged image preview overlay (#586).
 - **Hardened URL preview fetching** — Direct OpenGraph preview fallback now streams responses with strict size caps (5 MB for images, 512 KB for HTML) and blocks requests and redirects targeting loopback, private, link-local, or local-network addresses.
 - **Non-GStreamer build warnings** — Fixed compiler warnings when building without the optional `video-player` feature (`--no-default-features`).
 
@@ -17,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bounded media and link-preview caches** — Capped in-memory image handle and URL preview caches to prevent unbounded memory growth during long sessions.
 - **Pooled HTTP client for URL previews** — Reused a single shared HTTP client across OpenGraph preview and image fetches instead of creating a new client per request.
 - **Precomputed login QR code** — Computed the QR code matrix once instead of re-encoding it on every frame redraw.
+
+### Maintenance
+
+- **Dependency updates** — Updated `libcosmic`, `rustls` (switched to `aws-lc-rs`), and narrowed `tokio` features.
 
 ## [0.4.0] - 2026-12-02
 
