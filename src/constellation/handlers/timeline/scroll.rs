@@ -252,7 +252,7 @@ impl Constellation {
                         tracker.children_content_height,
                         current_height,
                     )
-                    .or_else(|| {
+                    .or({
                         // No usable snapshot (e.g. the pane was just
                         // re-selected and its bookkeeping reset). Fall back
                         // to a proportional restore against the last known
