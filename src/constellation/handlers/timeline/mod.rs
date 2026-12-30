@@ -487,6 +487,7 @@ impl Constellation {
                 Task::none()
             }
             matrix::MatrixEvent::RoomDiff(diff) => {
+                let mut new_avatar_urls = Vec::new();
                 match &*diff {
                     eyeball_im::VectorDiff::Insert { value, .. }
                     | eyeball_im::VectorDiff::PushBack { value }
@@ -494,6 +495,9 @@ impl Constellation {
                         self.joined_room_ids.insert(value.id.clone());
                         if let Some(name) = &value.name {
                             self.room_name_cache.insert(value.id.clone(), name.clone());
+                        }
+                        if let Some(url) = &value.avatar_url {
+                            new_avatar_urls.push(url.clone());
                         }
                     }
                     eyeball_im::VectorDiff::Remove { index } => {
@@ -510,6 +514,9 @@ impl Constellation {
                         self.joined_room_ids.insert(value.id.clone());
                         if let Some(name) = &value.name {
                             self.room_name_cache.insert(value.id.clone(), name.clone());
+                        }
+                        if let Some(url) = &value.avatar_url {
+                            new_avatar_urls.push(url.clone());
                         }
                     }
                     eyeball_im::VectorDiff::PopBack => {
@@ -537,6 +544,9 @@ impl Constellation {
                             if let Some(name) = &r.name {
                                 self.room_name_cache.insert(r.id.clone(), name.clone());
                             }
+                            if let Some(url) = &r.avatar_url {
+                                new_avatar_urls.push(url.clone());
+                            }
                         }
                     }
                     eyeball_im::VectorDiff::Truncate { length } => {
@@ -554,7 +564,9 @@ impl Constellation {
                 if !self.open_tabs.is_empty() {
                     self.rebuild_tab_model();
                 }
-                self.update_title()
+                let title_task = self.update_title();
+                let avatar_task = self.fetch_room_avatars_task(new_avatar_urls);
+                Task::batch(vec![title_task, avatar_task])
             }
             matrix::MatrixEvent::TimelineDiff(diff) => self.handle_timeline_diff(diff, false, None),
             matrix::MatrixEvent::TimelineReset => {

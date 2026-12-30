@@ -392,6 +392,9 @@ pub struct Constellation {
     /// Path where opened rooms and scroll anchors are persisted (`None` in unit
     /// tests unless explicitly set to a tempdir).
     pub(crate) session_state_path: Option<std::path::PathBuf>,
+    /// Base directory for the on-disk space/room avatar cache (`None` in unit
+    /// tests unless explicitly set to a tempdir).
+    pub(crate) avatar_cache_dir: Option<std::path::PathBuf>,
     /// Debounce deadline for flushing scroll-position updates to disk.
     pub(crate) session_state_save_deadline: Option<std::time::Instant>,
     /// Bumped on room switches and timeline resets so in-flight row

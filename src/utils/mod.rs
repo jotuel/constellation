@@ -220,6 +220,7 @@ impl<C: VectorOperations<T>, T: Clone> ApplyVectorDiffExt<T> for C {
     }
 }
 
+pub mod avatar_cache;
 pub mod cache;
 pub mod i18n;
 pub mod ipc;

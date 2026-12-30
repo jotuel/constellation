@@ -1,5 +1,5 @@
 use crate::matrix;
-use crate::{AuthFlow, Constellation, MediaSource, Message, QrLoginStep, Url, redact_url};
+use crate::{AuthFlow, Constellation, Message, QrLoginStep, Url, redact_url};
 use cosmic::{Action, Application, Task};
 use futures::stream::StreamExt;
 
@@ -120,35 +120,12 @@ impl Constellation {
                 },
             ));
 
-            let mut media_fetches = Vec::new();
-            for room in self.room_list.iter() {
-                if let Some(avatar_url) = &room.avatar_url
-                    && !self.media_cache.contains_key(avatar_url)
-                {
-                    let matrix_clone = matrix.clone();
-                    let url_str = avatar_url.clone();
-                    let uri = matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.as_str());
-                    let source = MediaSource::Plain(uri);
-                    media_fetches.push(async move {
-                        let res = matrix_clone
-                            .fetch_media(source)
-                            .await
-                            .map_err(|e| e.to_string());
-                        (url_str, res)
-                    });
-                }
-            }
-            if !media_fetches.is_empty() {
-                tasks.push(Task::perform(
-                    async move {
-                        futures::stream::iter(media_fetches)
-                            .buffer_unordered(10)
-                            .collect::<Vec<_>>()
-                            .await
-                    },
-                    |results| Message::MediaFetchedBatch(results).into(),
-                ));
-            }
+            let avatar_urls: Vec<String> = self
+                .room_list
+                .iter()
+                .filter_map(|r| r.avatar_url.clone())
+                .collect();
+            tasks.push(self.fetch_room_avatars_task(avatar_urls));
         }
 
         // Restore previously opened room tabs and scroll anchors before any
@@ -293,35 +270,12 @@ impl Constellation {
                         },
                     ));
 
-                    let mut media_fetches = Vec::new();
-                    for room in self.room_list.iter() {
-                        if let Some(avatar_url) = &room.avatar_url
-                            && !self.media_cache.contains_key(avatar_url)
-                        {
-                            let matrix_clone = matrix.clone();
-                            let url_str = avatar_url.clone();
-                            let uri = matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.as_str());
-                            let source = MediaSource::Plain(uri);
-                            media_fetches.push(async move {
-                                let res = matrix_clone
-                                    .fetch_media(source)
-                                    .await
-                                    .map_err(|e| e.to_string());
-                                (url_str, res)
-                            });
-                        }
-                    }
-                    if !media_fetches.is_empty() {
-                        tasks.push(Task::perform(
-                            async move {
-                                futures::stream::iter(media_fetches)
-                                    .buffer_unordered(10)
-                                    .collect::<Vec<_>>()
-                                    .await
-                            },
-                            |results| Message::MediaFetchedBatch(results).into(),
-                        ));
-                    }
+                    let avatar_urls: Vec<String> = self
+                        .room_list
+                        .iter()
+                        .filter_map(|r| r.avatar_url.clone())
+                        .collect();
+                    tasks.push(self.fetch_room_avatars_task(avatar_urls));
                 }
 
                 // Replay a permalink that arrived before the session was restored/logged in.
@@ -454,6 +408,7 @@ impl Constellation {
     pub fn handle_logout_finished(
         &mut self,
     ) -> Task<Action<<Constellation as Application>::Message>> {
+        let avatar_cache_to_clear = self.avatar_disk_cache();
         self.user_id = None;
         self.session_generation = self.session_generation.wrapping_add(1);
         self.sync_status = matrix::SyncStatus::Disconnected;
@@ -463,6 +418,7 @@ impl Constellation {
         self.other_rooms.clear();
         self.filtered_other_rooms.clear();
         self.room_name_cache.clear();
+        self.media_cache.clear();
         self.visited_room_ids.clear();
         self.room_scroll_memory.clear();
         self.pending_room_restore = None;
@@ -494,7 +450,18 @@ impl Constellation {
         self.session_verification_prompt = None;
         self.identity_violations.clear();
         self.pending_oidc_callback = None;
-        self.update_title()
+        let title_task = self.update_title();
+        if let Some(cache) = avatar_cache_to_clear {
+            let clear_task = Task::perform(
+                async move {
+                    cache.clear().await;
+                },
+                |_| Action::from(Message::NoOp),
+            );
+            Task::batch(vec![title_task, clear_task])
+        } else {
+            title_task
+        }
     }
 
     pub fn handle_start_qr_login(

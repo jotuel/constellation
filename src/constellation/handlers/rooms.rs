@@ -1,10 +1,9 @@
 use crate::constellation::{Tab, scroll};
 use crate::matrix;
 use crate::settings;
-use crate::{Constellation, MediaSource, Message, OwnedRoomId, SettingsPanel};
+use crate::{Constellation, Message, OwnedRoomId, SettingsPanel};
 use cosmic::iced::widget::scrollable;
 use cosmic::{Action, Application, Task};
-use futures::stream::StreamExt;
 use matrix_sdk::ruma::OwnedEventId;
 use std::sync::Arc;
 
@@ -178,46 +177,15 @@ impl Constellation {
         &self,
         children: &[matrix::RoomData],
     ) -> Task<Action<<Constellation as Application>::Message>> {
-        let Some(matrix) = &self.matrix else {
-            return Task::none();
-        };
-
         if !self.user_settings.invite_avatars_display_policy {
             return Task::none();
         }
 
-        let mut urls_to_fetch = Vec::new();
-        for child in children {
-            if let Some(avatar_url) = &child.avatar_url
-                && !self.media_cache.contains_key(avatar_url)
-            {
-                let uri = matrix_sdk::ruma::OwnedMxcUri::from(avatar_url.as_str());
-                let source = MediaSource::Plain(uri);
-                urls_to_fetch.push((avatar_url.clone(), source));
-            }
-        }
-
-        if urls_to_fetch.is_empty() {
-            return Task::none();
-        }
-
-        let matrix_clone = matrix.clone();
-        Task::perform(
-            async move {
-                futures::stream::iter(urls_to_fetch)
-                    .map(|(url_str, source)| {
-                        let matrix = matrix_clone.clone();
-                        async move {
-                            let res = matrix.fetch_media(source).await.map_err(|e| e.to_string());
-                            (url_str, res)
-                        }
-                    })
-                    .buffer_unordered(10)
-                    .collect::<Vec<_>>()
-                    .await
-            },
-            |batch| Message::MediaFetchedBatch(batch).into(),
-        )
+        let urls: Vec<String> = children
+            .iter()
+            .filter_map(|child| child.avatar_url.clone())
+            .collect();
+        self.fetch_room_avatars_task(urls)
     }
 
     pub fn handle_space_children_fetched(
