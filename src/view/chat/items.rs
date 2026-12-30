@@ -400,7 +400,7 @@ impl<'chat> Constellation {
             } else {
                 10
             })
-            .max_width(600);
+            .max_width(1200);
 
         let bubble_wrap = container(bubble)
             .width(cosmic::iced::Length::Fill)
@@ -676,7 +676,7 @@ impl<'chat> Constellation {
         // Borderless presentation (no Card background or border)
         let bubble = container(sticker_col)
             .padding(if self.app_settings.compact_mode { 4 } else { 8 })
-            .max_width(600);
+            .max_width(1200);
 
         let bubble_wrap = container(bubble)
             .width(cosmic::iced::Length::Fill)
@@ -737,7 +737,7 @@ impl<'chat> Constellation {
             } else {
                 10
             })
-            .max_width(600);
+            .max_width(1200);
 
         let bubble_wrap = container(bubble)
             .width(cosmic::iced::Length::Fill)
