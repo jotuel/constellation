@@ -76,6 +76,7 @@ fn create_dummy_constellation() -> Constellation {
         room_scroll_memory: HashMap::new(),
         pending_room_restore: None,
         session_state_path: None,
+        avatar_cache_dir: None,
         session_state_save_deadline: None,
         scroll_generation: 0,
         is_room_list_open: true,

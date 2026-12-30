@@ -80,6 +80,7 @@ fn create_test_app() -> Constellation {
         room_scroll_memory: HashMap::new(),
         pending_room_restore: None,
         session_state_path: None,
+        avatar_cache_dir: None,
         session_state_save_deadline: None,
         scroll_generation: 0,
         is_room_list_open: true,
@@ -1646,4 +1647,28 @@ fn test_session_state_persist_restore_and_logout_cleanup() {
     assert!(!state_path.exists());
     assert!(app2.pending_room_restore.is_none());
     assert!(app2.session_state_save_deadline.is_none());
+}
+
+#[test]
+fn test_avatar_disk_cache_scoped_to_user_and_cleared_on_logout() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = create_test_app();
+    app.avatar_cache_dir = Some(dir.path().to_path_buf());
+    assert!(app.avatar_disk_cache().is_none());
+
+    app.user_id = Some("@alice:example.org".to_string());
+    let alice_cache = app
+        .avatar_disk_cache()
+        .expect("signed-in user with avatar_cache_dir should resolve disk cache");
+    assert!(alice_cache.dir().starts_with(dir.path()));
+
+    app.media_cache.insert(
+        "mxc://example.org/room_avatar".to_string(),
+        cosmic::iced::widget::image::Handle::from_bytes(vec![1, 2, 3]),
+    );
+    assert!(!app.media_cache.is_empty());
+
+    let _ = app.handle_logout_finished();
+    assert!(app.media_cache.is_empty());
+    assert!(app.avatar_disk_cache().is_none());
 }

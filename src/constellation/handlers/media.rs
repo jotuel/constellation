@@ -2,6 +2,119 @@ use crate::{Constellation, MediaSource, Message};
 use cosmic::{Action, Application, Task};
 
 impl Constellation {
+    /// Returns the per-account on-disk avatar cache handle when both a cache
+    /// base directory and signed-in `user_id` are available.
+    pub(crate) fn avatar_disk_cache(&self) -> Option<crate::utils::avatar_cache::AvatarDiskCache> {
+        let base = self.avatar_cache_dir.as_ref()?;
+        let user_id = self.user_id.as_deref()?;
+        Some(crate::utils::avatar_cache::AvatarDiskCache::for_user(
+            base, user_id,
+        ))
+    }
+
+    /// Load space and room avatars for `avatar_urls`, checking the on-disk
+    /// avatar cache asynchronously before fetching misses from the Matrix
+    /// homeserver and persisting newly fetched bytes back to disk.
+    ///
+    /// Disk hits are delivered in an immediate `MediaFetchedBatch` so cached
+    /// avatars render right away; network misses follow in a second batch.
+    pub(crate) fn fetch_room_avatars_task<I>(&self, avatar_urls: I) -> Task<Action<Message>>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let mut seen = std::collections::HashSet::new();
+        let urls: Vec<String> = avatar_urls
+            .into_iter()
+            .filter(|url| {
+                !url.is_empty() && !self.media_cache.contains_key(url) && seen.insert(url.clone())
+            })
+            .collect();
+
+        if urls.is_empty() {
+            return Task::none();
+        }
+
+        let matrix = self.matrix.clone();
+        let disk_cache = self.avatar_disk_cache();
+        if matrix.is_none() && disk_cache.is_none() {
+            return Task::none();
+        }
+
+        Task::stream(iced_futures::stream::channel(
+            4,
+            move |mut output: futures::channel::mpsc::Sender<Action<Message>>| async move {
+                use futures::{SinkExt, StreamExt};
+
+                let mut hits = Vec::new();
+                let mut misses = Vec::new();
+
+                if let Some(cache) = &disk_cache {
+                    let disk_results = futures::stream::iter(urls)
+                        .map(|url| {
+                            let cache = cache.clone();
+                            async move {
+                                let cached = cache.get(&url).await;
+                                (url, cached)
+                            }
+                        })
+                        .buffer_unordered(16)
+                        .collect::<Vec<_>>()
+                        .await;
+
+                    for (url, cached) in disk_results {
+                        if let Some(bytes) = cached {
+                            hits.push((url, Ok(bytes)));
+                        } else {
+                            misses.push(url);
+                        }
+                    }
+                } else {
+                    misses = urls;
+                }
+
+                if !hits.is_empty() {
+                    let _ = output
+                        .send(Action::from(Message::MediaFetchedBatch(hits)))
+                        .await;
+                }
+
+                if misses.is_empty() {
+                    return;
+                }
+
+                let Some(matrix) = matrix else {
+                    return;
+                };
+
+                let fetched = futures::stream::iter(misses)
+                    .map(|url| {
+                        let matrix = matrix.clone();
+                        let cache = disk_cache.clone();
+                        async move {
+                            let uri = matrix_sdk::ruma::OwnedMxcUri::from(url.as_str());
+                            let source = MediaSource::Plain(uri);
+                            let res = matrix.fetch_media(source).await.map_err(|e| e.to_string());
+                            if let (Ok(bytes), Some(cache)) = (&res, &cache)
+                                && let Err(e) = cache.put(&url, bytes).await
+                            {
+                                tracing::warn!("Failed to cache avatar {url} on disk: {e}");
+                            }
+                            (url, res)
+                        }
+                    })
+                    .buffer_unordered(10)
+                    .collect::<Vec<_>>()
+                    .await;
+
+                if !fetched.is_empty() {
+                    let _ = output
+                        .send(Action::from(Message::MediaFetchedBatch(fetched)))
+                        .await;
+                }
+            },
+        ))
+    }
+
     pub fn handle_fetch_media(
         &mut self,
         source: MediaSource,

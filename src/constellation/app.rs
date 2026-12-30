@@ -610,6 +610,7 @@ impl Constellation {
             room_scroll_memory: HashMap::new(),
             pending_room_restore: None,
             session_state_path: super::session_state::default_path(),
+            avatar_cache_dir: crate::utils::avatar_cache::default_dir(),
             session_state_save_deadline: None,
             scroll_generation: 0,
             is_room_list_open: true,
