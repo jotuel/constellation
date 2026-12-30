@@ -801,3 +801,42 @@ fn test_view_sidebar_with_selected_space_and_close() {
         let _app = constellation.view_app();
     }
 }
+
+#[test]
+fn test_fullscreen_image_overlay_fills_viewport() {
+    use cosmic::Application;
+    use cosmic::iced::Length;
+
+    let mut constellation = Constellation::mock();
+    constellation.user_id = Some("@alice:matrix.org".to_string());
+    assert!(constellation.view_fullscreen_image_overlay().is_none());
+
+    let handle = cosmic::iced::widget::image::Handle::from_rgba(2, 2, vec![255; 16]);
+    let _ = constellation.update(crate::Message::OpenImage(handle));
+    assert!(constellation.fullscreen_image.is_some());
+
+    {
+        let overlay = constellation
+            .view_fullscreen_image_overlay()
+            .expect("fullscreen image overlay should render after OpenImage");
+        let size = overlay.as_widget().size_hint();
+        assert_eq!(
+            size.width,
+            Length::Fill,
+            "fullscreen image overlay must fill width so stack! does not collapse it to 0x0"
+        );
+        assert_eq!(
+            size.height,
+            Length::Fill,
+            "fullscreen image overlay must fill height so stack! does not collapse it to 0x0"
+        );
+    }
+
+    {
+        let _app = constellation.view_app();
+    }
+
+    let _ = constellation.update(crate::Message::CloseImage);
+    assert!(constellation.fullscreen_image.is_none());
+    assert!(constellation.view_fullscreen_image_overlay().is_none());
+}
