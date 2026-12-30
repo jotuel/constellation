@@ -206,7 +206,7 @@ impl Constellation {
         None
     }
 
-    fn view_fullscreen_image_overlay(&self) -> Option<Element<'_, Message>> {
+    pub(crate) fn view_fullscreen_image_overlay(&self) -> Option<Element<'_, Message>> {
         let handle = self.fullscreen_image.as_ref()?;
 
         let image: image::Image<'_> = cosmic::widget::image(handle.clone())
@@ -232,16 +232,24 @@ impl Constellation {
         .align_right(image_viewer.size_hint().width)
         .align_top(image_viewer.size_hint().height);
 
-        // Overlay that closes on click
+        // Overlay that closes on click. Must fill the viewport explicitly so
+        // the inner stack's base layer doesn't shrink-collapse to 0x0.
         let dismiss_overlay = button::custom(
             container(cosmic::iced::widget::Space::new())
                 .width(cosmic::iced::Length::Fill)
                 .height(cosmic::iced::Length::Fill),
         )
+        .width(cosmic::iced::Length::Fill)
+        .height(cosmic::iced::Length::Fill)
         .on_press(Message::CloseImage)
         .padding(0);
 
-        Some(cosmic::iced::widget::stack![dismiss_overlay, image_viewer, close_button].into())
+        Some(
+            cosmic::iced::widget::stack![dismiss_overlay, image_viewer, close_button]
+                .width(cosmic::iced::Length::Fill)
+                .height(cosmic::iced::Length::Fill)
+                .into(),
+        )
     }
 
     fn view_error_overlay(&self) -> Option<Element<'_, Message>> {
