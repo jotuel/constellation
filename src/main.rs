@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     LazyLock::force(&i18n::LOAD_LOCALIZATION);
 
     let env_filter = if cfg!(debug_assertions) {

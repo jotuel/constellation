@@ -1,4 +1,4 @@
-use super::{AuthFlow, Constellation, ListSelection, MenuAct, Message, SettingsPanel};
+use super::{Constellation, ListSelection, MenuAct, Message, SettingsPanel};
 use crate::constellation::keybind;
 use crate::matrix;
 use crate::settings;
@@ -143,17 +143,15 @@ impl Application for Constellation {
         (app, Task::batch(tasks))
     }
 
-    fn context_drawer(
-        &self,
-    ) -> Option<cosmic::app::context_drawer::ContextDrawer<'_, Self::Message>> {
+    fn context_drawer(&self) -> cosmic::widget::ContextDrawer<'_, Self::Message> {
         if let Some(panel) = self.settings_stack.last() {
-            Some(self.context_drawer_for_settings(panel))
+            self.context_drawer_for_settings(panel)
         } else if self.creating_room || self.creating_space {
-            Some(self.context_drawer_for_creation())
+            self.context_drawer_for_creation()
         } else if self.open_link_dialog.is_some() {
-            Some(self.context_drawer_for_open_link())
+            self.context_drawer_for_open_link()
         } else {
-            None
+            cosmic::widget::context_drawer_disabled()
         }
     }
 
@@ -225,10 +223,10 @@ impl Application for Constellation {
         }
 
         // Also subscribe for threads shown in the active threads panel.
-        if self.show_active_threads_panel
+        if self.panels.show_active_threads
             && let Some(room_id) = &self.selected_room
         {
-            for item in &self.active_threads {
+            for item in &self.panels.active_threads {
                 if let Ok(root_id) = matrix_sdk::ruma::EventId::parse(&item.event_id) {
                     subs.push(self.thread_info_subscription(matrix, room_id.clone(), root_id));
                 }
@@ -332,15 +330,16 @@ impl Constellation {
     fn context_drawer_for_settings(
         &self,
         panel: &SettingsPanel,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
+    ) -> cosmic::widget::ContextDrawer<'_, Message> {
         let mut drawer = match panel {
-            SettingsPanel::About => cosmic::app::context_drawer::about(
-                &crate::view::about::ABOUT,
-                |url| Message::OpenUrl(url.to_string()),
+            SettingsPanel::About => cosmic::widget::context_drawer(
+                cosmic::widget::about(&crate::view::about::ABOUT, |url| {
+                    Message::OpenUrl(url.to_string())
+                }),
                 Message::CloseSettings,
             )
             .title(panel.title()),
-            _ => cosmic::app::context_drawer::context_drawer(
+            _ => cosmic::widget::context_drawer(
                 self.view_settings_panel(panel),
                 Message::CloseSettings,
             )
@@ -358,9 +357,7 @@ impl Constellation {
         drawer
     }
 
-    fn context_drawer_for_creation(
-        &self,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
+    fn context_drawer_for_creation(&self) -> cosmic::widget::ContextDrawer<'_, Message> {
         let title = if self.creating_room {
             crate::fl!("create-room")
         } else {
@@ -371,17 +368,12 @@ impl Constellation {
         } else {
             Message::ToggleCreateSpace
         };
-        cosmic::app::context_drawer::context_drawer(self.view_create_form(), close_msg).title(title)
+        cosmic::widget::context_drawer(self.view_create_form(), close_msg).title(title)
     }
 
-    fn context_drawer_for_open_link(
-        &self,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
-        cosmic::app::context_drawer::context_drawer(
-            self.view_open_link_form(),
-            Message::ToggleOpenLink,
-        )
-        .title(crate::fl!("open-link-dialog-title"))
+    fn context_drawer_for_open_link(&self) -> cosmic::widget::ContextDrawer<'_, Message> {
+        cosmic::widget::context_drawer(self.view_open_link_form(), Message::ToggleOpenLink)
+            .title(crate::fl!("open-link-dialog-title"))
     }
 
     pub fn matrix(&self) -> Option<&matrix::MatrixEngine> {
@@ -409,15 +401,15 @@ impl Constellation {
     }
 
     pub fn auth_flow(&self) -> super::AuthFlow {
-        self.auth_flow
+        self.login.auth_flow
     }
 
     pub fn is_registering(&self) -> bool {
-        self.is_registering
+        self.login.is_registering
     }
 
     pub fn is_registering_mode(&self) -> bool {
-        self.is_registering_mode
+        self.login.is_registering_mode
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -429,7 +421,7 @@ impl Constellation {
     }
 
     pub fn qr_check_code_input(&self) -> &str {
-        &self.qr_check_code_input
+        &self.login.qr_check_code_input
     }
 
     pub fn pending_oidc_callback(&self) -> Option<&crate::Url> {
@@ -563,14 +555,14 @@ impl Constellation {
             open_link_dialog: None,
             pending_alias_op: None,
             timeline_items: Vector::new(),
-            composer_content: cosmic::widget::text_editor::Content::new(),
-            composer_preview_events: Vec::new(),
-            composer_preview_links: Vec::new(),
-            composer_is_preview: false,
-            composer_attachments: Vec::new(),
+            composer: super::ComposerState::default(),
             user_id: None,
-            media_cache: HashMap::new(),
-            og_cache: HashMap::new(),
+            media_cache: crate::utils::cache::BoundedCache::with_capacity(
+                crate::utils::cache::MEDIA_CACHE_CAPACITY,
+            ),
+            og_cache: crate::utils::cache::BoundedCache::with_capacity(
+                crate::utils::cache::OG_CACHE_CAPACITY,
+            ),
             #[cfg(feature = "video-player")]
             video_cache: HashMap::new(),
             #[cfg(feature = "video-player")]
@@ -586,22 +578,11 @@ impl Constellation {
             identity_violations: Vec::new(),
             error: None,
             error_autoclose_deadline: None,
-            login_homeserver: "https://matrix.org".to_string(),
-            login_username: String::new(),
-            login_password: String::new(),
-            auth_flow: AuthFlow::Idle,
-            qr_code_bytes: None,
-            qr_check_code_sender: None,
-            qr_user_code: None,
-            qr_check_code_input: String::new(),
-            is_registering_mode: false,
-            is_registering: false,
+            login: super::LoginState::with_default_homeserver(),
             is_initializing: true,
             session_generation: 0,
             is_sync_indicator_active: false,
             is_loading_more: false,
-            last_timeline_offset: 0.0,
-            last_threaded_timeline_offset: 0.0,
             search_query: String::new(),
             is_search_active: false,
             search_suggestions: Vec::new(),
@@ -624,31 +605,13 @@ impl Constellation {
             visited_room_ids: std::collections::HashSet::new(),
             is_first_time_joining: false,
             needs_initial_scroll: false,
-            needs_scroll_restoration: false,
-            needs_threaded_scroll_restoration: false,
-            is_timeline_at_bottom: true,
-            is_threaded_timeline_at_bottom: true,
-            is_timeline_initialized: false,
-            is_threaded_timeline_initialized: false,
-            last_content_height: 0.0,
-            last_threaded_content_height: 0.0,
-            last_viewport_width: 0.0,
-            last_viewport_height: 0.0,
-            last_threaded_viewport_width: 0.0,
-            last_threaded_viewport_height: 0.0,
-            needs_layout_scroll_restoration: false,
-            needs_threaded_layout_scroll_restoration: false,
-            needs_scroll_adjustment: false,
-            needs_threaded_scroll_adjustment: false,
-            scroll_main: Default::default(),
-            scroll_thread: Default::default(),
+            main_scroll: super::scroll::TimelineScrollState::default(),
+            thread_scroll: super::scroll::TimelineScrollState::default(),
             room_scroll_memory: HashMap::new(),
             pending_room_restore: None,
             session_state_path: super::session_state::default_path(),
             session_state_save_deadline: None,
             scroll_generation: 0,
-            replying_to: None,
-            editing_item: None,
             is_room_list_open: true,
             selected_space: None,
             space_nav_model: cosmic::widget::nav_bar::Model::default(),
@@ -674,17 +637,7 @@ impl Constellation {
             thread_counts: std::collections::HashMap::new(),
             event_id_to_index: std::collections::HashMap::new(),
             thread_root_to_last_index: std::collections::HashMap::new(),
-            show_pinned_panel: false,
-            is_loading_pinned: false,
-            pinned_events: std::collections::HashSet::new(),
-            pinned_events_details: Vec::new(),
-            show_members_panel: false,
-            room_members: Vec::new(),
-            is_loading_members: false,
-            show_active_threads_panel: false,
-            is_loading_active_threads: false,
-            active_threads: Vec::new(),
-            thread_unreads: std::collections::HashMap::new(),
+            panels: super::SidePanelsState::default(),
             panes: crate::constellation::create_main_panes(config.sidebar_ratio),
             sidebar_ratio: if config.sidebar_ratio.is_finite()
                 && (0.10..=0.85).contains(&config.sidebar_ratio)
@@ -696,7 +649,6 @@ impl Constellation {
             keybinds,
             shortcuts,
             list_selection: None,
-            composer_preview_markdown: Vec::new(),
         }
     }
 }

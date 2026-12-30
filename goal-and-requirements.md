@@ -23,8 +23,8 @@ COSMIC desktop users and Matrix communities seeking a native, memory-efficient d
 
 - **Matrix Authentication**: Standard password login, OIDC/SSO authorization supporting Matrix Authentication Service (MAS) callbacks, and interactive QR code login with cryptographic secret transfer.
 - **End-to-End Encryption (E2EE)**: End-to-end encrypted messaging, interactive device verification (SAS emoji comparison and QR code scanning), and secure credential storage via the system Secret Service keyring (`oo7`).
-- **Room & Space Navigation**: Dual-pane navigation with space hierarchies, joined room grouping, room discovery, and room creation.
-- **Timeline & Messaging**: Message timeline rendering with markdown and plain text previews, threaded conversations, message editing, redactions, emoji reactions, media uploads, and OpenGraph link previews.
+- **Room & Space Navigation**: Dual-pane navigation with space hierarchies, joined room grouping, room discovery, room creation, tabbed rooms/threads/searches, and per-account persistence of open rooms and scroll positions across restarts.
+- **Timeline, Search & Messaging**: Message timeline rendering with markdown and plain text previews, threaded conversations, message editing, redactions, emoji reactions, media uploads, structured search queries (`#room`, `@user`, `is:dm`, `after:`/`before:`), `matrix.to` permalink navigation, and homeserver-first OpenGraph link previews.
 - **Context Drawer Settings**: Hierarchical settings navigation with stack-based back navigation across user settings, room settings, space settings, and application configuration.
 - **Desktop System Integration**: Fluent (`fl!`) localization, semantic light and dark theming, single-instance execution with DBus argument delegation, custom launch URI handling (`fi.joonastuomi.constellation`), and UnifiedPush notification delivery.
 - **Media & Signaling**: In-app video playback via GStreamer (optional `video-player` feature), image viewing, custom sticker/emoji packs (MSC2545), and LiveKit call signaling (MSC4143).

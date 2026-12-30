@@ -8,9 +8,9 @@ use futures::stream::StreamExt;
 impl Constellation {
     pub fn handle_send_message(&mut self) -> Task<Action<<Constellation as Application>::Message>> {
         if let (Some(matrix), Some(room_id)) = (&self.matrix, &self.selected_room) {
-            let body = self.composer_content.text();
+            let body = self.composer.content.text();
 
-            if let Some(editing_item) = self.editing_item.clone() {
+            if let Some(editing_item) = self.composer.editing_item.clone() {
                 if body.is_empty() {
                     return Task::none();
                 }
@@ -18,7 +18,7 @@ impl Constellation {
                 return self.handle_edit_message(matrix, room_id, editing_item, body);
             }
 
-            let attachments = std::mem::take(&mut self.composer_attachments);
+            let attachments = std::mem::take(&mut self.composer.attachments);
 
             if body.is_empty() && attachments.is_empty() {
                 return Task::none();
@@ -27,9 +27,9 @@ impl Constellation {
             let mut tasks = Vec::new();
 
             if self.active_thread_root.is_some() {
-                self.is_threaded_timeline_at_bottom = true;
+                self.thread_scroll.is_at_bottom = true;
             } else {
-                self.is_timeline_at_bottom = true;
+                self.main_scroll.is_at_bottom = true;
             }
 
             if !body.is_empty() {
@@ -37,13 +37,13 @@ impl Constellation {
             } else {
                 // If only sending attachments, we clear the composer text state manually
                 // because MessageSent clears it but might not run for empty body
-                self.composer_content = cosmic::widget::text_editor::Content::new();
-                self.composer_preview_events.clear();
-                self.composer_preview_markdown.clear();
-                self.composer_preview_links.clear();
-                self.composer_is_preview = false;
-                self.replying_to = None;
-                self.editing_item = None;
+                self.composer.content = cosmic::widget::text_editor::Content::new();
+                self.composer.preview_events.clear();
+                self.composer.preview_markdown.clear();
+                self.composer.preview_links.clear();
+                self.composer.is_preview = false;
+                self.composer.replying_to = None;
+                self.composer.editing_item = None;
             }
 
             tasks.extend(self.send_attachment_tasks(matrix, room_id, attachments));
@@ -102,7 +102,7 @@ impl Constellation {
         let matrix_clone = matrix.clone();
         let room_id_clone = room_id.to_string();
 
-        if let Some(replying_to) = self.replying_to.clone() {
+        if let Some(replying_to) = self.composer.replying_to.clone() {
             Task::perform(
                 async move {
                     let event = replying_to
@@ -302,10 +302,10 @@ impl Constellation {
     }
 
     pub(super) fn handle_composer_changed(&mut self, text: String) -> Task<Action<Message>> {
-        self.composer_preview_events = parse_markdown(&text, false);
-        self.composer_preview_markdown = cosmic::widget::markdown::parse(&text).collect();
-        self.composer_preview_links = crate::preview::extract_links(&self.composer_preview_events);
-        self.composer_content = cosmic::widget::text_editor::Content::with_text(&text);
+        self.composer.preview_events = parse_markdown(&text, false);
+        self.composer.preview_markdown = cosmic::widget::markdown::parse(&text).collect();
+        self.composer.preview_links = crate::preview::extract_links(&self.composer.preview_events);
+        self.composer.content = cosmic::widget::text_editor::Content::with_text(&text);
 
         if self.app_settings.send_typing_notifications
             && let Some(matrix) = &self.matrix
@@ -313,7 +313,7 @@ impl Constellation {
         {
             let matrix = matrix.clone();
             let room_id = room_id.clone();
-            let typing = !self.composer_content.is_empty();
+            let typing = !self.composer.content.is_empty();
             return Task::perform(
                 async move {
                     let _ = matrix.typing_notice(&room_id, typing).await;
@@ -329,11 +329,11 @@ impl Constellation {
         &mut self,
         action: cosmic::widget::text_editor::Action,
     ) -> Task<Action<Message>> {
-        self.composer_content.perform(action);
-        let text = self.composer_content.text();
-        self.composer_preview_events = parse_markdown(&text, false);
-        self.composer_preview_markdown = cosmic::widget::markdown::parse(&text).collect();
-        self.composer_preview_links = crate::preview::extract_links(&self.composer_preview_events);
+        self.composer.content.perform(action);
+        let text = self.composer.content.text();
+        self.composer.preview_events = parse_markdown(&text, false);
+        self.composer.preview_markdown = cosmic::widget::markdown::parse(&text).collect();
+        self.composer.preview_links = crate::preview::extract_links(&self.composer.preview_events);
 
         if self.app_settings.send_typing_notifications
             && let Some(matrix) = &self.matrix
@@ -341,7 +341,7 @@ impl Constellation {
         {
             let matrix = matrix.clone();
             let room_id = room_id.clone();
-            let typing = !self.composer_content.is_empty();
+            let typing = !self.composer.content.is_empty();
             return Task::perform(
                 async move {
                     let _ = matrix.typing_notice(&room_id, typing).await;
@@ -357,7 +357,7 @@ impl Constellation {
         &mut self,
         item_id: matrix::TimelineEventItemId,
     ) -> Task<Action<Message>> {
-        self.replying_to = self
+        self.composer.replying_to = self
             .timeline_items
             .iter()
             .chain(self.threaded_timeline_items.iter())
@@ -399,43 +399,43 @@ impl Constellation {
                 .map(|msg| msg.body().to_string());
 
             if let Some(body) = msg_body {
-                self.composer_content = cosmic::widget::text_editor::Content::with_text(&body);
-                self.composer_preview_events = parse_markdown(&self.composer_content.text(), false);
-                self.composer_preview_markdown =
-                    cosmic::widget::markdown::parse(&self.composer_content.text()).collect();
-                self.composer_preview_links =
-                    crate::preview::extract_links(&self.composer_preview_events);
-                self.editing_item = Some(item);
-                self.replying_to = None;
+                self.composer.content = cosmic::widget::text_editor::Content::with_text(&body);
+                self.composer.preview_events = parse_markdown(&self.composer.content.text(), false);
+                self.composer.preview_markdown =
+                    cosmic::widget::markdown::parse(&self.composer.content.text()).collect();
+                self.composer.preview_links =
+                    crate::preview::extract_links(&self.composer.preview_events);
+                self.composer.editing_item = Some(item);
+                self.composer.replying_to = None;
             }
         }
         Task::none()
     }
 
     pub(super) fn handle_cancel_reply(&mut self) -> Task<Action<Message>> {
-        self.replying_to = None;
+        self.composer.replying_to = None;
         Task::none()
     }
 
     pub(super) fn handle_cancel_edit(&mut self) -> Task<Action<Message>> {
-        self.editing_item = None;
-        self.composer_content = cosmic::widget::text_editor::Content::new();
-        self.composer_preview_events.clear();
-        self.composer_preview_markdown.clear();
-        self.composer_preview_links.clear();
+        self.composer.editing_item = None;
+        self.composer.content = cosmic::widget::text_editor::Content::new();
+        self.composer.preview_events.clear();
+        self.composer.preview_markdown.clear();
+        self.composer.preview_links.clear();
         Task::none()
     }
 
     pub(super) fn handle_message_sent(&mut self, res: Result<(), String>) -> Task<Action<Message>> {
         match res {
             Ok(_) => {
-                self.composer_content = cosmic::widget::text_editor::Content::new();
-                self.composer_preview_events.clear();
-                self.composer_preview_markdown.clear();
-                self.composer_preview_links.clear();
-                self.composer_is_preview = false;
-                self.replying_to = None;
-                self.editing_item = None;
+                self.composer.content = cosmic::widget::text_editor::Content::new();
+                self.composer.preview_events.clear();
+                self.composer.preview_markdown.clear();
+                self.composer.preview_links.clear();
+                self.composer.is_preview = false;
+                self.composer.replying_to = None;
+                self.composer.editing_item = None;
             }
             Err(e) => {
                 self.set_error(
@@ -452,12 +452,12 @@ impl Constellation {
     ) -> Task<Action<Message>> {
         match res {
             Ok(_) => {
-                self.composer_content = cosmic::widget::text_editor::Content::new();
-                self.composer_preview_events.clear();
-                self.composer_preview_markdown.clear();
-                self.composer_preview_links.clear();
-                self.composer_is_preview = false;
-                self.editing_item = None;
+                self.composer.content = cosmic::widget::text_editor::Content::new();
+                self.composer.preview_events.clear();
+                self.composer.preview_markdown.clear();
+                self.composer.preview_links.clear();
+                self.composer.is_preview = false;
+                self.composer.editing_item = None;
             }
             Err(e) => {
                 self.set_error(
@@ -485,8 +485,8 @@ impl Constellation {
         paths: Vec<std::path::PathBuf>,
     ) -> Task<Action<Message>> {
         for path in paths {
-            if !self.composer_attachments.contains(&path) {
-                self.composer_attachments.push(path);
+            if !self.composer.attachments.contains(&path) {
+                self.composer.attachments.push(path);
             }
         }
         Task::none()
@@ -525,8 +525,8 @@ impl Constellation {
     }
 
     pub(super) fn handle_remove_attachment(&mut self, index: usize) -> Task<Action<Message>> {
-        if index < self.composer_attachments.len() {
-            self.composer_attachments.remove(index);
+        if index < self.composer.attachments.len() {
+            self.composer.attachments.remove(index);
         }
         Task::none()
     }
@@ -604,12 +604,12 @@ impl Constellation {
     }
 
     pub(super) fn handle_insert_emoji(&mut self, emoji: String) -> Task<Action<Message>> {
-        let mut text = self.composer_content.text();
+        let mut text = self.composer.content.text();
         text.push_str(&emoji);
-        self.composer_content = cosmic::widget::text_editor::Content::with_text(&text);
-        self.composer_preview_events = parse_markdown(&text, false);
-        self.composer_preview_markdown = cosmic::widget::markdown::parse(&text).collect();
-        self.composer_preview_links = crate::preview::extract_links(&self.composer_preview_events);
+        self.composer.content = cosmic::widget::text_editor::Content::with_text(&text);
+        self.composer.preview_events = parse_markdown(&text, false);
+        self.composer.preview_markdown = cosmic::widget::markdown::parse(&text).collect();
+        self.composer.preview_links = crate::preview::extract_links(&self.composer.preview_events);
 
         if self.app_settings.send_typing_notifications
             && let Some(matrix) = &self.matrix
@@ -617,7 +617,7 @@ impl Constellation {
         {
             let matrix = matrix.clone();
             let room_id = room_id.clone();
-            let typing = !self.composer_content.is_empty();
+            let typing = !self.composer.content.is_empty();
             return Task::perform(
                 async move {
                     let _ = matrix.typing_notice(&room_id, typing).await;

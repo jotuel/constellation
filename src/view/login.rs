@@ -8,10 +8,10 @@ use cosmic::{
 
 impl Constellation {
     pub fn view_login(&self) -> Element<'_, Message> {
-        if matches!(self.auth_flow, AuthFlow::Qr { .. }) {
+        if matches!(self.login.auth_flow, AuthFlow::Qr { .. }) {
             return self.view_qr_login();
         }
-        let title = if self.is_registering_mode {
+        let title = if self.login.is_registering_mode {
             crate::fl!("register-title")
         } else {
             crate::fl!("login-title")
@@ -29,13 +29,13 @@ impl Constellation {
             .push(username_elem)
             .push(password_elem);
 
-        let is_missing_fields = self.login_homeserver.trim().is_empty()
-            || self.login_username.trim().is_empty()
-            || self.login_password.is_empty();
+        let is_missing_fields = self.login.homeserver.trim().is_empty()
+            || self.login.username.trim().is_empty()
+            || self.login.password.is_empty();
 
         content = content.push(self.login_main_button(is_missing_fields));
 
-        if !self.is_registering_mode {
+        if !self.login.is_registering_mode {
             content = content.push(self.login_oidc_button());
             content = content.push(self.login_qr_button());
         }
@@ -57,12 +57,12 @@ impl Constellation {
         Element<'_, Message>,
         Element<'_, Message>,
     ) {
-        let homeserver_input = text_input(crate::fl!("homeserver"), &self.login_homeserver);
-        let username_input = text_input(crate::fl!("username"), &self.login_username);
-        let password_input = text_input(crate::fl!("password"), &self.login_password).password();
+        let homeserver_input = text_input(crate::fl!("homeserver"), &self.login.homeserver);
+        let username_input = text_input(crate::fl!("username"), &self.login.username);
+        let password_input = text_input(crate::fl!("password"), &self.login.password).password();
 
-        if (self.auth_flow == AuthFlow::Password || self.auth_flow == AuthFlow::Oidc)
-            || self.is_registering
+        if (self.login.auth_flow == AuthFlow::Password || self.login.auth_flow == AuthFlow::Oidc)
+            || self.login.is_registering
         {
             (
                 homeserver_input.into(),
@@ -80,7 +80,7 @@ impl Constellation {
                 password_input
                     .on_input(Message::LoginPasswordChanged)
                     .on_submit(|_| {
-                        if self.is_registering_mode {
+                        if self.login.is_registering_mode {
                             Message::SubmitRegister
                         } else {
                             Message::SubmitLogin
@@ -92,8 +92,8 @@ impl Constellation {
     }
 
     fn login_main_button(&self, is_missing_fields: bool) -> Element<'_, Message> {
-        if self.is_registering_mode {
-            if self.is_registering {
+        if self.login.is_registering_mode {
+            if self.login.is_registering {
                 button::text(crate::fl!("creating-account")).into()
             } else {
                 disabled_or_tooltip(
@@ -103,7 +103,7 @@ impl Constellation {
                     crate::fl!("fill-all-fields-register"),
                 )
             }
-        } else if self.auth_flow == AuthFlow::Password {
+        } else if self.login.auth_flow == AuthFlow::Password {
             button::text(crate::fl!("logging-in")).into()
         } else {
             // Oidc flow suppresses on_press while still allowing submission, so
@@ -111,7 +111,7 @@ impl Constellation {
             let btn = button::text(crate::fl!("login-button"));
             if is_missing_fields {
                 tooltip_button(btn, crate::fl!("fill-all-fields-login"))
-            } else if self.auth_flow != AuthFlow::Oidc {
+            } else if self.login.auth_flow != AuthFlow::Oidc {
                 btn.on_press(Message::SubmitLogin).into()
             } else {
                 btn.into()
@@ -120,7 +120,7 @@ impl Constellation {
     }
 
     fn login_oidc_button(&self) -> Element<'_, Message> {
-        if self.auth_flow == AuthFlow::Oidc {
+        if self.login.auth_flow == AuthFlow::Oidc {
             let oidc_col = Column::new()
                 .spacing(5)
                 .align_x(Alignment::Center)
@@ -129,9 +129,9 @@ impl Constellation {
             oidc_col.into()
         } else {
             let mut btn = button::text(crate::fl!("oidc-login-button"));
-            if !self.login_homeserver.is_empty()
-                && self.auth_flow != AuthFlow::Password
-                && !self.is_registering_mode
+            if !self.login.homeserver.is_empty()
+                && self.login.auth_flow != AuthFlow::Password
+                && !self.login.is_registering_mode
             {
                 btn = btn.on_press(Message::SubmitOidcLogin);
             }
@@ -141,9 +141,9 @@ impl Constellation {
 
     fn login_qr_button(&self) -> Element<'_, Message> {
         let mut btn = button::text(crate::fl!("login-qr-button"));
-        if self.auth_flow != AuthFlow::Password
-            && !self.is_registering_mode
-            && self.auth_flow != AuthFlow::Oidc
+        if self.login.auth_flow != AuthFlow::Password
+            && !self.login.is_registering_mode
+            && self.login.auth_flow != AuthFlow::Oidc
         {
             btn = btn.on_press(Message::StartQrLogin);
         }
@@ -151,14 +151,14 @@ impl Constellation {
     }
 
     fn login_toggle_button(&self) -> Element<'_, Message> {
-        let toggle_mode_button = if self.is_registering_mode {
+        let toggle_mode_button = if self.login.is_registering_mode {
             button::text(crate::fl!("already-have-account"))
         } else {
             button::text(crate::fl!("need-account"))
         };
 
-        if (self.auth_flow == AuthFlow::Password || self.auth_flow == AuthFlow::Oidc)
-            || self.is_registering
+        if (self.login.auth_flow == AuthFlow::Password || self.login.auth_flow == AuthFlow::Oidc)
+            || self.login.is_registering
         {
             toggle_mode_button.into()
         } else {
@@ -168,7 +168,7 @@ impl Constellation {
 
     pub fn view_qr_login(&self) -> Element<'_, Message> {
         let title = crate::fl!("login-qr-title");
-        let step = match self.auth_flow {
+        let step = match self.login.auth_flow {
             AuthFlow::Qr { step } => step,
             _ => QrLoginStep::NotStarted,
         };
@@ -190,15 +190,15 @@ impl Constellation {
             QrLoginStep::ShowingQr => {
                 content = content.push(text::body(crate::fl!("login-qr-scanning")));
 
-                if let Some(ref bytes) = self.qr_code_bytes {
-                    content = content.push(container(QrCodeWidget::new(bytes.clone())).padding(15));
+                if let Some(ref bytes) = self.login.qr_code_bytes {
+                    content = content.push(container(QrCodeWidget::new(bytes)).padding(15));
                 }
             }
             QrLoginStep::AwaitingCheckCode => {
                 content = content.push(text::body(crate::fl!("login-qr-check-code-prompt")));
                 let input = text_input(
                     crate::fl!("login-qr-check-code-placeholder"),
-                    &self.qr_check_code_input,
+                    &self.login.qr_check_code_input,
                 )
                 .on_input(Message::QrCheckCodeChanged)
                 .on_submit(|_| Message::SubmitQrCheckCode);
@@ -243,12 +243,14 @@ impl Constellation {
 }
 
 pub struct QrCodeWidget {
-    bytes: Vec<u8>,
+    code: Option<qrcode::QrCode>,
 }
 
 impl QrCodeWidget {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self { bytes }
+    pub fn new(bytes: &[u8]) -> Self {
+        Self {
+            code: qrcode::QrCode::new(bytes).ok(),
+        }
     }
 }
 
@@ -296,7 +298,7 @@ where
             cosmic::iced::Color::WHITE,
         );
 
-        if let Ok(code) = qrcode::QrCode::new(&self.bytes) {
+        if let Some(ref code) = self.code {
             let width = code.width();
             let quiet_zone = 2;
             let side_cells = width + 2 * quiet_zone;

@@ -20,8 +20,7 @@ The goal is to reach a stable 1.0 release around the same time the underlying li
 
 If you are looking for a more mature Matrix client:
 
-- **[Fractal]**: A great GTK-based cli
-ent for the GNOME desktop.
+- **[Fractal]**: A great GTK-based client for the GNOME desktop.
 - **[iamb]**: A powerful terminal-based Matrix client for Vim lovers.
 
 <!---- Links ----->

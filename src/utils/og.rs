@@ -1,7 +1,141 @@
 use cosmic::iced::widget::image;
 use reqwest::Client;
-use std::sync::Arc;
-use url::Url;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, LazyLock};
+use url::{Host, Url};
+
+const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_HTML_BYTES: usize = 512 * 1024;
+
+static OG_CLIENT: LazyLock<Option<Client>> = LazyLock::new(build_og_client);
+
+/// Returns `true` if `ip` is a globally routable public IP address.
+/// Rejects loopback, private, link-local, CGNAT, multicast, unspecified,
+/// broadcast, documentation, and IPv4-mapped non-public addresses.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_public_ipv4(v4),
+        IpAddr::V6(v6) => is_public_ipv6(v6),
+    }
+}
+
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    let is_cgnat = a == 100 && (b & 0b1100_0000) == 64; // 100.64.0.0/10
+    let is_benchmark = a == 198 && (b == 18 || b == 19); // 198.18.0.0/15
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_cgnat
+        || is_benchmark
+        || a == 0)
+}
+
+fn is_public_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_public_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00; // fc00::/7
+    let is_unicast_link_local = (seg0 & 0xffc0) == 0xfe80; // fe80::/10
+    !(ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_unique_local
+        || is_unicast_link_local)
+}
+
+/// Validates that a URL is an `http`/`https` URL targeting a public host
+/// (rejecting `localhost`, `.local`, `.internal`, and non-public IP literals).
+pub fn is_safe_public_url(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_public_ipv4(ip),
+        Some(Host::Ipv6(ip)) => is_public_ipv6(ip),
+        Some(Host::Domain(domain)) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            !lower.is_empty()
+                && lower != "localhost"
+                && !lower.ends_with(".localhost")
+                && !lower.ends_with(".local")
+                && !lower.ends_with(".internal")
+        }
+        None => false,
+    }
+}
+
+/// Verifies both the URL syntax/host and (in non-test builds) that its
+/// resolved DNS addresses are all public IPs.
+async fn verify_public_target(url: &Url) -> bool {
+    if cfg!(test) {
+        return matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
+    }
+    if !is_safe_public_url(url) {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let port = url.port_or_known_default().unwrap_or(443);
+    let Ok(addrs) = tokio::net::lookup_host((host, port)).await else {
+        return false;
+    };
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if !is_public_ip(addr.ip()) {
+            return false;
+        }
+    }
+    saw_any
+}
+
+/// Reads an HTTP response body incrementally up to `max_bytes`.
+///
+/// When `reject_if_larger` is `true`, returns `None` if `Content-Length` or
+/// streamed bytes exceed `max_bytes`. When `false`, stops reading once
+/// `max_bytes` have been collected and returns the prefix.
+async fn read_bounded_bytes(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+    reject_if_larger: bool,
+) -> Option<Vec<u8>> {
+    if reject_if_larger
+        && let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        return None;
+    }
+
+    let initial_cap = response
+        .content_length()
+        .map(|l| (l as usize).min(max_bytes))
+        .unwrap_or(0)
+        .min(64 * 1024);
+    let mut buf = Vec::with_capacity(initial_cap);
+
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            if reject_if_larger {
+                return None;
+            }
+            let remaining = max_bytes - buf.len();
+            buf.extend_from_slice(&chunk[..remaining]);
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+        if !reject_if_larger && buf.len() >= max_bytes {
+            break;
+        }
+    }
+    Some(buf)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OgPreview {
@@ -115,13 +249,8 @@ pub async fn fetch_preview(
 }
 
 pub async fn fetch_image_handle_url(img_url: &str) -> Option<image::Handle> {
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")
-        .https_only(!cfg!(test))
-        .build()
-        .ok()?;
-    fetch_image_handle(&client, img_url).await
+    let client = OG_CLIENT.as_ref()?;
+    fetch_image_handle(client, img_url).await
 }
 
 /// Extracted metadata from OpenGraph tags or HTML fallback elements.
@@ -133,7 +262,8 @@ pub struct ParsedOgMeta {
     pub image_url: Option<String>,
 }
 
-/// Constructs and configures an HTTP client with standard browser headers and timeout settings.
+/// Constructs and configures the shared HTTP client with standard browser headers,
+/// redirect validation, and timeout settings.
 fn build_og_client() -> Option<Client> {
     let mut default_headers = reqwest::header::HeaderMap::new();
     default_headers.insert(
@@ -147,10 +277,21 @@ fn build_og_client() -> Option<Client> {
         reqwest::header::HeaderValue::from_static("en-US,en;q=0.9"),
     );
 
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.stop()
+        } else if !cfg!(test) && !is_safe_public_url(attempt.url()) {
+            attempt.error("redirect to non-public URL blocked")
+        } else {
+            attempt.follow()
+        }
+    });
+
     Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .user_agent("Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")
         .default_headers(default_headers)
+        .redirect(redirect_policy)
         .https_only(!cfg!(test))
         .build()
         .ok()
@@ -177,10 +318,7 @@ async fn fetch_direct_image_preview(
     parsed_url: &Url,
     response: reqwest::Response,
 ) -> Option<OgPreview> {
-    let bytes = response.bytes().await.ok()?;
-    if bytes.len() > 5 * 1024 * 1024 {
-        return None;
-    }
+    let bytes = read_bounded_bytes(response, MAX_IMAGE_BYTES, true).await?;
     let filename = parsed_url
         .path_segments()
         .and_then(|mut s| s.next_back())
@@ -188,7 +326,7 @@ async fn fetch_direct_image_preview(
         .unwrap_or(&domain)
         .to_string();
 
-    let image = Some(image::Handle::from_bytes(bytes.to_vec()));
+    let image = Some(image::Handle::from_bytes(bytes));
     Some(OgPreview {
         url: url_str.clone(),
         title: Some(filename),
@@ -229,12 +367,12 @@ pub fn extract_og_preview_meta(html: &str, parsed_url: &Url) -> Option<ParsedOgM
 
 pub async fn fetch_og_preview(url_str: String) -> Option<OgPreview> {
     let parsed_url = Url::parse(&url_str).ok()?;
-    if !matches!(parsed_url.scheme(), "http" | "https") {
+    if !verify_public_target(&parsed_url).await {
         return None;
     }
     let domain = parsed_url.host_str()?.to_string();
 
-    let client = build_og_client()?;
+    let client = OG_CLIENT.as_ref()?;
 
     let response = client.get(&url_str).send().await.ok()?;
     if !response.status().is_success() {
@@ -252,15 +390,13 @@ pub async fn fetch_og_preview(url_str: String) -> Option<OgPreview> {
         return fetch_direct_image_preview(url_str, domain, &parsed_url, response).await;
     }
 
-    let bytes = response.bytes().await.ok()?;
-    let max_len = bytes.len().min(512 * 1024);
-    let html_slice = &bytes[..max_len];
-    let html_str = String::from_utf8_lossy(html_slice);
+    let bytes = read_bounded_bytes(response, MAX_HTML_BYTES, false).await?;
+    let html_str = String::from_utf8_lossy(&bytes);
 
     let meta = extract_og_preview_meta(&html_str, &parsed_url)?;
 
     let image = if let Some(img_url) = &meta.image_url {
-        fetch_image_handle(&client, img_url).await
+        fetch_image_handle(client, img_url).await
     } else {
         None
     };
@@ -277,15 +413,16 @@ pub async fn fetch_og_preview(url_str: String) -> Option<OgPreview> {
 }
 
 async fn fetch_image_handle(client: &Client, img_url: &str) -> Option<image::Handle> {
+    let parsed = Url::parse(img_url).ok()?;
+    if !verify_public_target(&parsed).await {
+        return None;
+    }
     let resp = client.get(img_url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    let bytes = resp.bytes().await.ok()?;
-    if bytes.len() > 5 * 1024 * 1024 {
-        return None;
-    }
-    Some(image::Handle::from_bytes(bytes.to_vec()))
+    let bytes = read_bounded_bytes(resp, MAX_IMAGE_BYTES, true).await?;
+    Some(image::Handle::from_bytes(bytes))
 }
 
 pub fn parse_og_meta(
@@ -730,5 +867,76 @@ mod tests {
         let url = Url::parse("https://example.com").unwrap();
         assert!(extract_og_preview_meta("", &url).is_none());
         assert!(extract_og_preview_meta("<html><body>No meta here</body></html>", &url).is_none());
+    }
+
+    #[test]
+    fn test_is_safe_public_url_blocks_private_and_local_targets() {
+        let blocked = [
+            "http://localhost/secret",
+            "https://sub.localhost/test",
+            "https://printer.local/status",
+            "https://metadata.internal/latest",
+            "http://127.0.0.1:8080/admin",
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://0.0.0.0/",
+            "http://[::1]/",
+            "http://[fc00::1]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "file:///etc/passwd",
+            "ftp://example.com/file",
+        ];
+        for raw in blocked {
+            let url = Url::parse(raw).unwrap();
+            assert!(!is_safe_public_url(&url), "expected {raw} to be blocked");
+        }
+
+        let allowed = [
+            "https://example.com/page",
+            "https://93.184.216.34/page",
+            "https://[2606:2800:220:1:248:1893:25c8:1946]/",
+        ];
+        for raw in allowed {
+            let url = Url::parse(raw).unwrap();
+            assert!(is_safe_public_url(&url), "expected {raw} to be allowed");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_read_bounded_bytes_enforces_limits() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let payload = vec![b'a'; 1024];
+
+        Mock::given(method("GET"))
+            .and(path("/large"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload))
+            .mount(&server)
+            .await;
+
+        let client = Client::new();
+
+        // Reject mode returns None when body exceeds cap.
+        let resp = client
+            .get(format!("{}/large", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        assert!(read_bounded_bytes(resp, 512, true).await.is_none());
+
+        // Truncate mode returns at most max_bytes.
+        let resp = client
+            .get(format!("{}/large", server.uri()))
+            .send()
+            .await
+            .unwrap();
+        let truncated = read_bounded_bytes(resp, 512, false).await.unwrap();
+        assert_eq!(truncated.len(), 512);
     }
 }

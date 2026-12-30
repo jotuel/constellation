@@ -30,14 +30,14 @@ fn create_dummy_constellation() -> Constellation {
         open_link_dialog: None,
         pending_alias_op: None,
         timeline_items: eyeball_im::Vector::new(),
-        composer_content: cosmic::widget::text_editor::Content::new(),
-        composer_preview_events: Vec::new(),
-        composer_preview_markdown: Vec::new(),
-        composer_preview_links: Vec::new(),
-        composer_is_preview: false,
+        composer: crate::constellation::ComposerState::default(),
         user_id: None,
-        media_cache: HashMap::new(),
-        og_cache: HashMap::new(),
+        media_cache: crate::utils::cache::BoundedCache::with_capacity(
+            crate::utils::cache::MEDIA_CACHE_CAPACITY,
+        ),
+        og_cache: crate::utils::cache::BoundedCache::with_capacity(
+            crate::utils::cache::OG_CACHE_CAPACITY,
+        ),
         #[cfg(feature = "video-player")]
         video_cache: HashMap::new(),
         #[cfg(feature = "video-player")]
@@ -48,12 +48,7 @@ fn create_dummy_constellation() -> Constellation {
         identity_violations: Vec::new(),
         error: None,
         error_autoclose_deadline: None,
-        login_homeserver: String::new(),
-        login_username: String::new(),
-        login_password: String::new(),
-        auth_flow: AuthFlow::Idle,
-        is_registering: false,
-        is_registering_mode: false,
+        login: crate::constellation::LoginState::default(),
         is_initializing: false,
         session_generation: 0,
         is_sync_indicator_active: false,
@@ -76,24 +71,8 @@ fn create_dummy_constellation() -> Constellation {
         visited_room_ids: HashSet::new(),
         is_first_time_joining: false,
         needs_initial_scroll: false,
-        needs_scroll_restoration: false,
-        needs_threaded_scroll_restoration: false,
-        is_timeline_at_bottom: true,
-        is_threaded_timeline_at_bottom: true,
-        is_timeline_initialized: false,
-        is_threaded_timeline_initialized: false,
-        last_content_height: 0.0,
-        last_threaded_content_height: 0.0,
-        last_viewport_width: 0.0,
-        last_viewport_height: 0.0,
-        last_threaded_viewport_width: 0.0,
-        last_threaded_viewport_height: 0.0,
-        needs_layout_scroll_restoration: false,
-        needs_threaded_layout_scroll_restoration: false,
-        needs_scroll_adjustment: false,
-        needs_threaded_scroll_adjustment: false,
-        scroll_main: Default::default(),
-        scroll_thread: Default::default(),
+        main_scroll: crate::constellation::scroll::TimelineScrollState::default(),
+        thread_scroll: crate::constellation::scroll::TimelineScrollState::default(),
         room_scroll_memory: HashMap::new(),
         pending_room_restore: None,
         session_state_path: None,
@@ -109,7 +88,6 @@ fn create_dummy_constellation() -> Constellation {
         room_settings: crate::settings::room::State::default(),
         space_settings: crate::settings::space::State::default(),
         app_settings: crate::settings::app::State::default(),
-        composer_attachments: Vec::new(),
         active_reaction_picker: None,
         creating_space: false,
         inviting_to_space: false,
@@ -119,10 +97,6 @@ fn create_dummy_constellation() -> Constellation {
         active_thread_root: None,
         threaded_timeline_items: eyeball_im::Vector::new(),
         is_loading_more: false,
-        last_timeline_offset: 0.0,
-        last_threaded_timeline_offset: 0.0,
-        replying_to: None,
-        editing_item: None,
         call_participants: HashMap::new(),
         fullscreen_image: None,
         emoji_search_query: String::new(),
@@ -134,25 +108,11 @@ fn create_dummy_constellation() -> Constellation {
         global_pack_rooms: std::collections::BTreeMap::new(),
         active_custom_emojis: Vec::new(),
         active_stickers: Vec::new(),
-        qr_code_bytes: None,
-        qr_check_code_sender: None,
-        qr_user_code: None,
-        qr_check_code_input: String::new(),
         room_name_cache: HashMap::new(),
         thread_counts: HashMap::new(),
         event_id_to_index: HashMap::new(),
         thread_root_to_last_index: HashMap::new(),
-        show_pinned_panel: false,
-        is_loading_pinned: false,
-        pinned_events: HashSet::new(),
-        pinned_events_details: Vec::new(),
-        show_members_panel: false,
-        room_members: Vec::new(),
-        is_loading_members: false,
-        show_active_threads_panel: false,
-        is_loading_active_threads: false,
-        active_threads: Vec::new(),
-        thread_unreads: HashMap::new(),
+        panels: crate::constellation::SidePanelsState::default(),
         panes: crate::constellation::create_main_panes(crate::constellation::DEFAULT_SIDEBAR_RATIO),
         keybinds: crate::constellation::keybind::Bindings::defaults(),
         shortcuts: crate::settings::shortcuts::State::default(),
@@ -188,12 +148,12 @@ fn test_handle_media_fetched_error() {
 fn test_toggle_members_panel() {
     let mut app = create_dummy_constellation();
 
-    assert!(!app.show_members_panel);
-    assert!(app.room_members.is_empty());
+    assert!(!app.panels.show_members);
+    assert!(app.panels.room_members.is_empty());
 
     let _ = app.update(Message::ToggleMembersPanel);
-    assert!(app.show_members_panel);
-    assert!(app.is_loading_members);
+    assert!(app.panels.show_members);
+    assert!(app.panels.is_loading_members);
 
     // Send simulated fetched members
     let mock_member = matrix::RoomMemberInfo {
@@ -202,25 +162,25 @@ fn test_toggle_members_panel() {
         avatar_url: None,
     };
     let _ = app.update(Message::MembersFetched(Ok(vec![mock_member.clone()])));
-    assert!(!app.is_loading_members);
-    assert_eq!(app.room_members.len(), 1);
-    assert_eq!(app.room_members[0].user_id, "@user:matrix.org");
+    assert!(!app.panels.is_loading_members);
+    assert_eq!(app.panels.room_members.len(), 1);
+    assert_eq!(app.panels.room_members[0].user_id, "@user:matrix.org");
 
     let _ = app.update(Message::ToggleMembersPanel);
-    assert!(!app.show_members_panel);
-    assert!(app.room_members.is_empty());
+    assert!(!app.panels.show_members);
+    assert!(app.panels.room_members.is_empty());
 }
 
 #[test]
 fn test_toggle_pinned_panel() {
     let mut app = create_dummy_constellation();
 
-    assert!(!app.show_pinned_panel);
-    assert!(app.pinned_events.is_empty());
+    assert!(!app.panels.show_pinned);
+    assert!(app.panels.pinned_events.is_empty());
 
     let _ = app.update(Message::TogglePinnedPanel);
-    assert!(app.show_pinned_panel);
-    assert!(app.is_loading_pinned);
+    assert!(app.panels.show_pinned);
+    assert!(app.panels.is_loading_pinned);
 
     // Send simulated fetched pinned events
     let mock_id = matrix_sdk::ruma::event_id!("$123:example.com").to_owned();
@@ -233,25 +193,25 @@ fn test_toggle_pinned_panel() {
         body: "Pinned message content".to_string(),
     };
     let _ = app.update(Message::PinnedEventsFetched(Ok(vec![mock_info])));
-    assert!(!app.is_loading_pinned);
-    assert_eq!(app.pinned_events.len(), 1);
-    assert!(app.pinned_events.contains(&mock_id));
-    assert_eq!(app.pinned_events_details.len(), 1);
+    assert!(!app.panels.is_loading_pinned);
+    assert_eq!(app.panels.pinned_events.len(), 1);
+    assert!(app.panels.pinned_events.contains(&mock_id));
+    assert_eq!(app.panels.pinned_events_details.len(), 1);
 
     let _ = app.update(Message::TogglePinnedPanel);
-    assert!(!app.show_pinned_panel);
+    assert!(!app.panels.show_pinned);
 }
 
 #[test]
 fn test_toggle_active_threads_panel() {
     let mut app = create_dummy_constellation();
 
-    assert!(!app.show_active_threads_panel);
-    assert!(app.active_threads.is_empty());
+    assert!(!app.panels.show_active_threads);
+    assert!(app.panels.active_threads.is_empty());
 
     let _ = app.update(Message::ToggleActiveThreadsPanel);
-    assert!(app.show_active_threads_panel);
-    assert!(app.is_loading_active_threads);
+    assert!(app.panels.show_active_threads);
+    assert!(app.panels.is_loading_active_threads);
 
     let mock_id = matrix_sdk::ruma::event_id!("$root123:example.com").to_owned();
     let mock_thread = matrix::ActiveThreadInfo {
@@ -269,13 +229,13 @@ fn test_toggle_active_threads_panel() {
     };
 
     let _ = app.update(Message::ActiveThreadsFetched(Ok(vec![mock_thread.clone()])));
-    assert!(!app.is_loading_active_threads);
-    assert_eq!(app.active_threads.len(), 1);
-    assert_eq!(app.active_threads[0].event_id, mock_id.to_string());
-    assert_eq!(app.active_threads[0].num_replies, 5);
+    assert!(!app.panels.is_loading_active_threads);
+    assert_eq!(app.panels.active_threads.len(), 1);
+    assert_eq!(app.panels.active_threads[0].event_id, mock_id.to_string());
+    assert_eq!(app.panels.active_threads[0].num_replies, 5);
 
     let _ = app.update(Message::ToggleActiveThreadsPanel);
-    assert!(!app.show_active_threads_panel);
+    assert!(!app.panels.show_active_threads);
 }
 
 #[test]
@@ -284,34 +244,34 @@ fn test_active_threads_mutual_exclusion() {
 
     // Open active threads panel
     let _ = app.update(Message::ToggleActiveThreadsPanel);
-    assert!(app.show_active_threads_panel);
-    assert!(!app.show_pinned_panel);
-    assert!(!app.show_members_panel);
+    assert!(app.panels.show_active_threads);
+    assert!(!app.panels.show_pinned);
+    assert!(!app.panels.show_members);
 
     // Opening pinned panel closes active threads panel
     let _ = app.update(Message::TogglePinnedPanel);
-    assert!(!app.show_active_threads_panel);
-    assert!(app.show_pinned_panel);
-    assert!(!app.show_members_panel);
+    assert!(!app.panels.show_active_threads);
+    assert!(app.panels.show_pinned);
+    assert!(!app.panels.show_members);
 
     // Opening active threads again closes pinned panel
     let _ = app.update(Message::ToggleActiveThreadsPanel);
-    assert!(app.show_active_threads_panel);
-    assert!(!app.show_pinned_panel);
-    assert!(!app.show_members_panel);
+    assert!(app.panels.show_active_threads);
+    assert!(!app.panels.show_pinned);
+    assert!(!app.panels.show_members);
 
     // Opening members panel closes active threads panel
     let _ = app.update(Message::ToggleMembersPanel);
-    assert!(!app.show_active_threads_panel);
-    assert!(!app.show_pinned_panel);
-    assert!(app.show_members_panel);
+    assert!(!app.panels.show_active_threads);
+    assert!(!app.panels.show_pinned);
+    assert!(app.panels.show_members);
 }
 
 #[test]
 fn test_handle_close_settings_clears_active_threads() {
     let mut app = create_dummy_constellation();
-    app.show_active_threads_panel = true;
-    app.active_threads.push(matrix::ActiveThreadInfo {
+    app.panels.show_active_threads = true;
+    app.panels.active_threads.push(matrix::ActiveThreadInfo {
         event_id: "$root:example.com".to_string(),
         sender_id: "@user:example.com".to_string(),
         sender_name: "User".to_string(),
@@ -325,8 +285,8 @@ fn test_handle_close_settings_clears_active_threads() {
         num_unread_mentions: 0,
     });
     let _ = app.update(Message::CloseSettings);
-    assert!(!app.show_active_threads_panel);
-    assert!(app.active_threads.is_empty());
+    assert!(!app.panels.show_active_threads);
+    assert!(app.panels.active_threads.is_empty());
 }
 #[test]
 fn test_thread_info_updated_updates_unread_and_tabs() {
@@ -340,7 +300,8 @@ fn test_thread_info_updated_updates_unread_and_tabs() {
 
     // Active thread tab initially has unread cleared
     assert_eq!(
-        app.thread_unreads
+        app.panels
+            .thread_unreads
             .get(&root_id)
             .map(|u| u.num_unread_messages),
         Some(0)
@@ -362,7 +323,7 @@ fn test_thread_info_updated_updates_unread_and_tabs() {
     });
 
     assert_eq!(
-        app.thread_unreads.get(&root_id).copied(),
+        app.panels.thread_unreads.get(&root_id).copied(),
         Some(matrix::ThreadUnread {
             num_unread_messages: 3,
             num_unread_notifications: 1,
@@ -390,7 +351,7 @@ fn test_thread_info_updated_updates_unread_and_tabs() {
     let _ = app.update(Message::OpenThread(root_id.clone()));
     assert_eq!(app.active_thread_root.as_ref(), Some(&root_id));
     assert_eq!(
-        app.thread_unreads.get(&root_id).copied(),
+        app.panels.thread_unreads.get(&root_id).copied(),
         Some(matrix::ThreadUnread::default())
     );
 
@@ -424,15 +385,15 @@ fn test_active_threads_fetched_populates_unreads() {
     let _ = app.update(Message::ActiveThreadsFetched(Ok(vec![thread])));
 
     assert_eq!(
-        app.thread_unreads.get(&parsed_id).copied(),
+        app.panels.thread_unreads.get(&parsed_id).copied(),
         Some(matrix::ThreadUnread {
             num_unread_messages: 5,
             num_unread_notifications: 2,
             num_unread_mentions: 1,
         })
     );
-    assert!(app.active_threads[0].is_unread());
-    assert_eq!(app.active_threads[0].unread_display_count(), 2);
+    assert!(app.panels.active_threads[0].is_unread());
+    assert_eq!(app.panels.active_threads[0].unread_display_count(), 2);
 }
 
 #[test]
@@ -646,16 +607,16 @@ async fn test_handle_user_ready_replay_pending_link() {
 #[test]
 fn test_handle_login_finished_ok() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Password;
-    app.login_password = "supersecretpassword".to_string();
+    app.login.auth_flow = AuthFlow::Password;
+    app.login.password = "supersecretpassword".to_string();
     app.error = Some("stale login error".to_string());
 
     let _task = app.handle_login_finished(Ok("@alice:example.com".to_string()));
 
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
     assert_eq!(app.user_id, Some("@alice:example.com".to_string()));
     assert!(
-        app.login_password.is_empty(),
+        app.login.password.is_empty(),
         "password must be cleared from memory"
     );
     assert_eq!(app.error, None, "error must be cleared on successful login");
@@ -668,20 +629,20 @@ fn test_handle_login_finished_ok() {
 #[test]
 fn test_handle_register_finished_ok() {
     let mut app = create_dummy_constellation();
-    app.is_registering = true;
-    app.login_homeserver = "https://matrix.org".to_string();
-    app.login_username = "alice".to_string();
-    app.login_password = "supersecretpassword".to_string();
+    app.login.is_registering = true;
+    app.login.homeserver = "https://matrix.org".to_string();
+    app.login.username = "alice".to_string();
+    app.login.password = "supersecretpassword".to_string();
     app.error = Some("stale registration error".to_string());
 
     let _task = app.handle_register_finished(Ok("@alice:matrix.org".to_string()));
 
-    assert!(!app.is_registering);
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
+    assert!(!app.login.is_registering);
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
     assert_eq!(app.user_id, Some("@alice:matrix.org".to_string()));
-    assert!(app.login_homeserver.is_empty());
-    assert!(app.login_username.is_empty());
-    assert!(app.login_password.is_empty());
+    assert!(app.login.homeserver.is_empty());
+    assert!(app.login.username.is_empty());
+    assert!(app.login.password.is_empty());
     assert_eq!(app.error, None);
     assert!(app.space_nav_model.len() > 0);
 }
@@ -689,13 +650,13 @@ fn test_handle_register_finished_ok() {
 #[test]
 fn test_handle_login_finished_err_sliding_sync() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Password;
-    app.auth_flow = AuthFlow::Oidc;
+    app.login.auth_flow = AuthFlow::Password;
+    app.login.auth_flow = AuthFlow::Oidc;
 
     let _task = app.handle_login_finished(Err(matrix::SyncError::MissingSlidingSyncSupport));
 
-    assert!(app.auth_flow != AuthFlow::Password);
-    assert!(app.auth_flow != AuthFlow::Oidc);
+    assert!(app.login.auth_flow != AuthFlow::Password);
+    assert!(app.login.auth_flow != AuthFlow::Oidc);
     assert_eq!(
         app.sync_status,
         matrix::SyncStatus::MissingSlidingSyncSupport
@@ -705,14 +666,14 @@ fn test_handle_login_finished_err_sliding_sync() {
 #[test]
 fn test_handle_login_finished_err_generic() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Password;
-    app.auth_flow = AuthFlow::Oidc;
+    app.login.auth_flow = AuthFlow::Password;
+    app.login.auth_flow = AuthFlow::Oidc;
 
     let _task =
         app.handle_login_finished(Err(matrix::SyncError::Generic("network error".to_string())));
 
-    assert!(app.auth_flow != AuthFlow::Password);
-    assert!(app.auth_flow != AuthFlow::Oidc);
+    assert!(app.login.auth_flow != AuthFlow::Password);
+    assert!(app.login.auth_flow != AuthFlow::Oidc);
     assert_eq!(
         app.error,
         Some(crate::fl!("error-failed-login", error = "network error").to_string())
@@ -825,9 +786,9 @@ fn test_handle_logout_finished() {
     // Set up state that should be cleared by logout_finished
     app.user_id = Some("test_user".to_string());
     app.sync_status = matrix::SyncStatus::Syncing;
-    app.auth_flow = AuthFlow::Password;
-    app.auth_flow = AuthFlow::Oidc;
-    app.login_password = "password123".to_string();
+    app.login.auth_flow = AuthFlow::Password;
+    app.login.auth_flow = AuthFlow::Oidc;
+    app.login.password = "password123".to_string();
     app.error = Some("some error".to_string());
     app.selected_space = Some(RoomId::parse("!space:example.com").unwrap());
     app.is_sync_indicator_active = true;
@@ -844,9 +805,9 @@ fn test_handle_logout_finished() {
     assert!(app.room_list.is_empty());
     assert_eq!(app.selected_room, None);
     assert!(app.timeline_items.is_empty());
-    assert!(app.auth_flow != AuthFlow::Password);
-    assert!(app.auth_flow != AuthFlow::Oidc);
-    assert!(app.login_password.is_empty());
+    assert!(app.login.auth_flow != AuthFlow::Password);
+    assert!(app.login.auth_flow != AuthFlow::Oidc);
+    assert!(app.login.password.is_empty());
     assert_eq!(app.error, None);
     assert_eq!(app.selected_space, None);
     assert!(!app.is_sync_indicator_active);
@@ -954,7 +915,7 @@ fn test_handle_timeline_diff_thread_multiple_items() {
 #[test]
 fn test_qr_login_progress_step_transitions() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Qr {
+    app.login.auth_flow = AuthFlow::Qr {
         step: QrLoginStep::Initiating,
     };
 
@@ -963,18 +924,18 @@ fn test_qr_login_progress_step_transitions() {
         0x4d, 0x41, 0x54, 0x52, 0x49, 0x58,
     ]));
     assert_eq!(
-        app.auth_flow,
+        app.login.auth_flow,
         AuthFlow::Qr {
             step: QrLoginStep::ShowingQr
         }
     );
-    assert!(app.qr_code_bytes.is_some());
-    assert!(!app.qr_code_bytes.as_ref().unwrap().is_empty());
+    assert!(app.login.qr_code_bytes.is_some());
+    assert!(!app.login.qr_code_bytes.as_ref().unwrap().is_empty());
 
     // SyncingSecrets → SyncingSecrets step.
     let _task = app.handle_qr_login_progress(matrix::QrLoginProgress::SyncingSecrets);
     assert_eq!(
-        app.auth_flow,
+        app.login.auth_flow,
         AuthFlow::Qr {
             step: QrLoginStep::SyncingSecrets
         }
@@ -985,24 +946,24 @@ fn test_qr_login_progress_step_transitions() {
         user_code: "AB12CD".to_string(),
     });
     assert_eq!(
-        app.auth_flow,
+        app.login.auth_flow,
         AuthFlow::Qr {
             step: QrLoginStep::Authenticating
         }
     );
-    assert_eq!(app.qr_user_code.as_deref(), Some("AB12CD"));
+    assert_eq!(app.login.qr_user_code.as_deref(), Some("AB12CD"));
 
     // Finished(Err) → Error step, error set, QR fields cleared.
     let _task =
         app.handle_qr_login_progress(matrix::QrLoginProgress::Finished(Err("boom".to_string())));
     assert_eq!(
-        app.auth_flow,
+        app.login.auth_flow,
         AuthFlow::Qr {
             step: QrLoginStep::Error
         }
     );
-    assert!(app.qr_code_bytes.is_none());
-    assert!(app.qr_user_code.is_none());
+    assert!(app.login.qr_code_bytes.is_none());
+    assert!(app.login.qr_user_code.is_none());
     assert!(app.error.is_some());
 }
 
@@ -1012,43 +973,43 @@ fn test_qr_check_code_input_filtering() {
 
     // Only digits are kept, max two characters.
     let _task = app.handle_qr_check_code_changed("a1b2c3".to_string());
-    assert_eq!(app.qr_check_code_input, "12");
+    assert_eq!(app.login.qr_check_code_input, "12");
 
     // A short valid input is kept as-is.
     let _task = app.handle_qr_check_code_changed("7".to_string());
-    assert_eq!(app.qr_check_code_input, "7");
+    assert_eq!(app.login.qr_check_code_input, "7");
 
     // Non-digit input is rejected entirely.
     let _task = app.handle_qr_check_code_changed("abc".to_string());
-    assert_eq!(app.qr_check_code_input, "");
+    assert_eq!(app.login.qr_check_code_input, "");
 }
 
 #[test]
 fn test_qr_login_cancel_clears_state() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Qr {
+    app.login.auth_flow = AuthFlow::Qr {
         step: QrLoginStep::ShowingQr,
     };
-    app.qr_code_bytes = Some(vec![1, 2, 3]);
-    app.qr_user_code = Some("XY".to_string());
-    app.qr_check_code_input = "42".to_string();
+    app.login.qr_code_bytes = Some(vec![1, 2, 3]);
+    app.login.qr_user_code = Some("XY".to_string());
+    app.login.qr_check_code_input = "42".to_string();
 
     let _task = app.handle_cancel_qr_login();
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
-    assert!(app.qr_code_bytes.is_none());
-    assert!(app.qr_user_code.is_none());
-    assert!(app.qr_check_code_input.is_empty());
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
+    assert!(app.login.qr_code_bytes.is_none());
+    assert!(app.login.qr_user_code.is_none());
+    assert!(app.login.qr_check_code_input.is_empty());
 }
 
 #[test]
 fn test_oidc_login_cancel_clears_state() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Oidc;
+    app.login.auth_flow = AuthFlow::Oidc;
     app.pending_oidc_callback =
         Some(Url::parse("fi.joonastuomi.constellation:/callback?code=123").unwrap());
 
     let _task = app.handle_cancel_oidc_login();
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
     assert_eq!(app.pending_oidc_callback, None);
 }
 
@@ -1084,12 +1045,12 @@ async fn test_oidc_callback_cold_start_buffers_and_replays_on_engine_ready() {
 #[test]
 fn test_oidc_login_started_error_handling() {
     let mut app = create_dummy_constellation();
-    app.auth_flow = AuthFlow::Oidc;
+    app.login.auth_flow = AuthFlow::Oidc;
 
     // Sentinel error: homeserver does not support OIDC
     let _task =
         app.handle_oidc_login_started(Err(crate::matrix::OIDC_NOT_SUPPORTED_SENTINEL.to_string()));
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
     assert_eq!(
         app.error,
         Some(crate::fl!("error-oidc-not-supported").to_string())
@@ -1097,7 +1058,7 @@ fn test_oidc_login_started_error_handling() {
 
     // Generic error
     let _task = app.handle_oidc_login_started(Err("timeout connecting to IdP".to_string()));
-    assert_eq!(app.auth_flow, AuthFlow::Idle);
+    assert_eq!(app.login.auth_flow, AuthFlow::Idle);
     assert_eq!(
         app.error,
         Some(
@@ -1159,7 +1120,7 @@ fn test_room_scroll_behavior_just_joined() {
     // Simulate timeline reset when subscription starts
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineReset));
     assert!(app.needs_initial_scroll);
-    assert!(app.is_timeline_at_bottom);
+    assert!(app.main_scroll.is_at_bottom);
 
     // Populate timeline
     for i in 0..10 {
@@ -1173,7 +1134,7 @@ fn test_room_scroll_behavior_just_joined() {
 
     // Simulate TimelineInitFinished
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
-    assert!(app.is_timeline_initialized);
+    assert!(app.main_scroll.is_initialized);
 
     let _task = app.update(Message::LoadMoreFinished(Ok(())));
     assert!(!app.needs_initial_scroll);
@@ -1204,7 +1165,7 @@ fn test_room_scroll_behavior_normal_selection() {
 
     // Simulate TimelineInitFinished
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
-    assert!(app.is_timeline_initialized);
+    assert!(app.main_scroll.is_initialized);
 
     let _task2 = app.update(Message::LoadMoreFinished(Ok(())));
     assert!(!app.needs_initial_scroll);
@@ -1219,13 +1180,13 @@ fn test_room_scroll_behavior_check_initial_scroll() {
     app.timeline_items.clear();
     app.needs_initial_scroll = true;
     app.is_loading_more = true;
-    app.is_timeline_initialized = false;
+    app.main_scroll.is_initialized = false;
     assert!(app.check_and_perform_initial_scroll().is_none());
 
     app.is_loading_more = false;
     assert!(app.check_and_perform_initial_scroll().is_none()); // still none because is_timeline_initialized is false
 
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
     app.timeline_items.push_back(crate::ConstellationItem::mock(
         "Sender",
         "Msg",
@@ -1241,11 +1202,11 @@ fn test_room_scroll_behavior_timeline_reset_initial() {
     let (mut app, _) = setup_scroll_test_app();
 
     // 4. Test timeline reset scroll behavior (initial reset)
-    app.is_timeline_initialized = false;
+    app.main_scroll.is_initialized = false;
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineReset));
     assert!(app.needs_initial_scroll);
-    assert!(app.is_timeline_at_bottom);
-    assert!(!app.is_timeline_initialized);
+    assert!(app.main_scroll.is_at_bottom);
+    assert!(!app.main_scroll.is_initialized);
 }
 
 #[test]
@@ -1253,19 +1214,19 @@ fn test_room_scroll_behavior_timeline_reset_background() {
     let (mut app, _) = setup_scroll_test_app();
 
     // 5. Test background timeline reset scroll behavior (when already initialized)
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
-    app.last_timeline_offset = 150.0;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
+    app.main_scroll.last_offset = 150.0;
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineReset));
     assert!(!app.needs_initial_scroll);
-    assert!(app.needs_scroll_restoration);
-    assert!(!app.is_timeline_at_bottom); // preserved!
-    assert!(!app.is_timeline_initialized);
+    assert!(app.main_scroll.needs_restoration);
+    assert!(!app.main_scroll.is_at_bottom); // preserved!
+    assert!(!app.main_scroll.is_initialized);
 
     // Simulate TimelineInitFinished for background reset
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
-    assert!(app.is_timeline_initialized);
-    assert!(!app.needs_scroll_restoration);
+    assert!(app.main_scroll.is_initialized);
+    assert!(!app.main_scroll.needs_restoration);
 }
 #[test]
 fn test_recompute_timeline_metadata_skips_none_inner_no_panic() {
@@ -1383,8 +1344,8 @@ fn test_return_to_live_clears_active_focus() {
     let mut app = create_dummy_constellation();
     let event_id: OwnedEventId = matrix_sdk::ruma::EventId::parse("$focused:example.com").unwrap();
     app.active_event_focus = Some(event_id);
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
     app.needs_initial_scroll = false;
 
     let _ = app.update(Message::ReturnToLive);
@@ -1393,12 +1354,15 @@ fn test_return_to_live_clears_active_focus() {
         app.active_event_focus.is_none(),
         "active_event_focus must clear on return to live"
     );
-    assert!(!app.is_timeline_initialized, "timeline must reinitialise");
+    assert!(
+        !app.main_scroll.is_initialized,
+        "timeline must reinitialise"
+    );
     assert!(
         app.needs_initial_scroll,
         "must scroll to newest on live restore"
     );
-    assert!(app.is_timeline_at_bottom);
+    assert!(app.main_scroll.is_at_bottom);
 }
 
 // --- Phase 4: in-app paste-link dialog ---
@@ -1768,7 +1732,7 @@ fn test_open_event_permalink_same_room_exits_active_thread() {
     let mut item = ConstellationItem::mock("alice", "hello", "12:00", false);
     item.item_id = Some(matrix::TimelineEventItemId::EventId(event_id.clone()));
     app.timeline_items.push_back(item);
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
 
     let target = PermalinkTarget::Event {
         room: RoomId::parse("!here:example.com").unwrap().into(),
@@ -1835,11 +1799,11 @@ fn test_permalink_timeline_init_finished_does_not_clobber_focus_with_bottom_snap
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
 
     assert!(
-        !app.is_timeline_at_bottom,
+        !app.main_scroll.is_at_bottom,
         "event permalink focus must not leave the timeline parked in bottom-snap mode"
     );
     assert_eq!(app.highlighted_event, Some(event_id.clone()));
-    assert_eq!(app.scroll_main.pending_jump, Some(event_id.clone()));
+    assert_eq!(app.main_scroll.tracker.pending_jump, Some(event_id.clone()));
 
     // Once iced measures the newly rendered rows, the timeline centers on the
     // target row even though `last_content_height` started at 0.0.
@@ -1856,11 +1820,11 @@ fn test_permalink_timeline_init_finished_does_not_clobber_focus_with_bottom_snap
         ],
     });
 
-    assert!(app.scroll_main.pending_jump.is_none());
+    assert!(app.main_scroll.tracker.pending_jump.is_none());
     assert!(
-        (app.last_timeline_offset - 250.0).abs() < f32::EPSILON,
+        (app.main_scroll.last_offset - 250.0).abs() < f32::EPSILON,
         "expected centered offset 350 - 200/2 = 250, got {}",
-        app.last_timeline_offset
+        app.main_scroll.last_offset
     );
 
     // Switching rooms clears `highlighted_event`.
@@ -1887,8 +1851,8 @@ fn test_event_context_loaded_activates_focus_and_jumps_on_init_finished() {
     assert_eq!(app.active_event_focus, Some(event_id.clone()));
     assert_eq!(app.pending_event_focus, Some(event_id.clone()));
     assert_eq!(app.highlighted_event, Some(event_id.clone()));
-    assert!(!app.is_timeline_initialized);
-    assert!(!app.is_timeline_at_bottom);
+    assert!(!app.main_scroll.is_initialized);
+    assert!(!app.main_scroll.is_at_bottom);
 
     // Simulate event_timeline_subscription feeding Reset -> Diff -> InitFinished
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineReset));
@@ -1897,7 +1861,7 @@ fn test_event_context_loaded_activates_focus_and_jumps_on_init_finished() {
     app.timeline_items.push_back(item);
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
 
-    assert_eq!(app.scroll_main.pending_jump, Some(event_id.clone()));
+    assert_eq!(app.main_scroll.tracker.pending_jump, Some(event_id.clone()));
 
     let generation = app.scroll_generation;
     let _ = app.update(Message::TimelineMeasured {
@@ -1909,9 +1873,9 @@ fn test_event_context_loaded_activates_focus_and_jumps_on_init_finished() {
         rows: vec![(format!("tl|e:{event_id}"), 600.0)],
     });
 
-    assert!(app.scroll_main.pending_jump.is_none());
-    assert!((app.last_timeline_offset - 500.0).abs() < f32::EPSILON);
-    assert!(!app.is_timeline_at_bottom);
+    assert!(app.main_scroll.tracker.pending_jump.is_none());
+    assert!((app.main_scroll.last_offset - 500.0).abs() < f32::EPSILON);
+    assert!(!app.main_scroll.is_at_bottom);
 
     // ReturnToLive clears both active_event_focus and highlighted_event.
     let _ = app.update(Message::ReturnToLive);
@@ -1927,7 +1891,7 @@ fn test_event_context_loaded_error_and_stale_room_guards() {
     let room_a: Arc<str> = Arc::from("!room_a:example.com");
     let room_b: Arc<str> = Arc::from("!room_b:example.com");
     app.selected_room = Some(room_a.clone());
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
     app.timeline_items
         .push_back(ConstellationItem::mock("alice", "live msg", "12:00", false));
 
@@ -1961,10 +1925,10 @@ fn test_pending_jump_retries_when_measured_before_row_rendered() {
     let mut item = ConstellationItem::mock("alice", "hello", "12:00", false);
     item.item_id = Some(matrix::TimelineEventItemId::EventId(event_id.clone()));
     app.timeline_items.push_back(item);
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
 
     let _ = app.update(Message::JumpToMessage(event_id.clone()));
-    assert_eq!(app.scroll_main.pending_jump, Some(event_id.clone()));
+    assert_eq!(app.main_scroll.tracker.pending_jump, Some(event_id.clone()));
 
     let generation = app.scroll_generation;
     // First measurement arrives before iced laid out the new row:
@@ -1976,8 +1940,8 @@ fn test_pending_jump_retries_when_measured_before_row_rendered() {
         content_height: 100.0,
         rows: vec![],
     });
-    assert_eq!(app.scroll_main.pending_jump, Some(event_id.clone()));
-    assert!(app.scroll_main.delayed_scheduled);
+    assert_eq!(app.main_scroll.tracker.pending_jump, Some(event_id.clone()));
+    assert!(app.main_scroll.tracker.delayed_scheduled);
 
     // Subsequent measurement after render resolves the exact target offset:
     let _ = app.update(Message::TimelineMeasured {
@@ -1988,8 +1952,8 @@ fn test_pending_jump_retries_when_measured_before_row_rendered() {
         content_height: 900.0,
         rows: vec![(format!("tl|e:{event_id}"), 450.0)],
     });
-    assert!(app.scroll_main.pending_jump.is_none());
-    assert!((app.last_timeline_offset - 350.0).abs() < f32::EPSILON);
+    assert!(app.main_scroll.tracker.pending_jump.is_none());
+    assert!((app.main_scroll.last_offset - 350.0).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -2007,14 +1971,14 @@ fn test_jump_to_message_or_load_context_exits_thread_tab_and_preserves_pinned_dr
         root_id: root_id.clone(),
     });
     app.active_thread_root = Some(root_id);
-    app.show_pinned_panel = true;
+    app.panels.show_pinned = true;
     app.settings_stack = vec![crate::SettingsPanel::Pinned];
 
     let pinned_id: OwnedEventId = matrix_sdk::ruma::EventId::parse("$pinned:example.com").unwrap();
     let mut item = ConstellationItem::mock("alice", "pinned content", "10:00", false);
     item.item_id = Some(matrix::TimelineEventItemId::EventId(pinned_id.clone()));
     app.timeline_items.push_back(item);
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
 
     let _ = app.update(Message::JumpToMessageOrLoadContext(pinned_id.clone()));
 
@@ -2023,7 +1987,7 @@ fn test_jump_to_message_or_load_context_exits_thread_tab_and_preserves_pinned_dr
         "jumping to a pinned message must exit any active thread view"
     );
     assert!(
-        app.show_pinned_panel,
+        app.panels.show_pinned,
         "Pinned Messages drawer must stay open after jumping"
     );
     assert_eq!(app.settings_stack, vec![crate::SettingsPanel::Pinned]);
@@ -2038,10 +2002,10 @@ fn test_jump_to_loaded_pinned_message_remeasures_after_drawer_toggle() {
     let room_id: Arc<str> = Arc::from("!room:example.com");
     app.selected_room = Some(room_id.clone());
     app.open_tabs.push(crate::constellation::Tab::Room(room_id));
-    app.is_timeline_initialized = true;
-    app.last_viewport_width = 900.0;
-    app.last_viewport_height = 200.0;
-    app.last_content_height = 800.0;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.last_viewport_width = 900.0;
+    app.main_scroll.last_viewport_height = 200.0;
+    app.main_scroll.last_content_height = 800.0;
 
     let pinned_id: OwnedEventId = matrix_sdk::ruma::EventId::parse("$pinned:example.com").unwrap();
     let mut item = ConstellationItem::mock("alice", "pinned content", "10:00", false);
@@ -2049,21 +2013,25 @@ fn test_jump_to_loaded_pinned_message_remeasures_after_drawer_toggle() {
     app.timeline_items.push_back(item);
 
     // Pre-drawer snapshot at full 900px width:
-    app.scroll_main
+    app.main_scroll
+        .tracker
         .store(vec![(format!("tl|e:{pinned_id}"), 200.0)], 800.0, 900.0);
-    app.scroll_main.note_observed(900.0, 800.0);
+    app.main_scroll.tracker.note_observed(900.0, 800.0);
 
     // Opening the Pinned Messages drawer narrows the chat pane before any
     // `TimelineScrolled` event fires.
     let _ = app.update(Message::TogglePinnedPanel);
-    assert!(app.needs_layout_scroll_restoration);
+    assert!(app.main_scroll.needs_layout_restoration);
 
     // Clicking the pinned card must NOT jump to the stale 900px coordinate
     // (200 - 100 = 100); it must clear `needs_layout_scroll_restoration` and
     // measure the post-drawer widget tree.
     let _ = app.update(Message::JumpToMessageOrLoadContext(pinned_id.clone()));
-    assert!(!app.needs_layout_scroll_restoration);
-    assert_eq!(app.scroll_main.pending_jump, Some(pinned_id.clone()));
+    assert!(!app.main_scroll.needs_layout_restoration);
+    assert_eq!(
+        app.main_scroll.tracker.pending_jump,
+        Some(pinned_id.clone())
+    );
 
     let generation = app.scroll_generation;
     let _ = app.update(Message::TimelineMeasured {
@@ -2075,9 +2043,9 @@ fn test_jump_to_loaded_pinned_message_remeasures_after_drawer_toggle() {
         rows: vec![(format!("tl|e:{pinned_id}"), 520.0)],
     });
 
-    assert!(app.scroll_main.pending_jump.is_none());
-    assert!((app.last_timeline_offset - 420.0).abs() < f32::EPSILON);
-    assert!(!app.scroll_main.is_stale());
+    assert!(app.main_scroll.tracker.pending_jump.is_none());
+    assert!((app.main_scroll.last_offset - 420.0).abs() < f32::EPSILON);
+    assert!(!app.main_scroll.tracker.is_stale());
 }
 
 #[test]
@@ -2112,7 +2080,7 @@ fn test_pending_event_focus_waits_for_initial_load_more_before_resolving() {
         Some(recent_id.clone()),
         "must wait for in-flight initial back-pagination before resolving pending_event_focus"
     );
-    assert!(app.scroll_main.pending_jump.is_none());
+    assert!(app.main_scroll.tracker.pending_jump.is_none());
 
     // Initial paginate_backwards(20) prepends the recent messages and completes.
     let mut recent = ConstellationItem::mock("alice", "quite recent msg", "12:04", false);
@@ -2126,7 +2094,7 @@ fn test_pending_event_focus_waits_for_initial_load_more_before_resolving() {
         "recent message brought in by initial back-pagination must stay on live timeline"
     );
     assert_eq!(app.highlighted_event, Some(recent_id.clone()));
-    assert_eq!(app.scroll_main.pending_jump, Some(recent_id));
+    assert_eq!(app.main_scroll.tracker.pending_jump, Some(recent_id));
 }
 
 #[test]
@@ -2161,7 +2129,7 @@ fn test_recent_message_jump_reanchors_when_past_messages_prepend_or_reset() {
         content_height: 300.0,
         rows: vec![(format!("tl|e:{recent_id}"), 200.0)],
     });
-    assert!((app.last_timeline_offset - 0.0).abs() < f32::EPSILON);
+    assert!((app.main_scroll.last_offset - 0.0).abs() < f32::EPSILON);
 
     // Background subscription reset + 20 past messages arrive above `$recent`,
     // pushing `$recent` down to y = 1800 in a 2000px timeline.
@@ -2178,7 +2146,7 @@ fn test_recent_message_jump_reanchors_when_past_messages_prepend_or_reset() {
     let _ = app.update(Message::Matrix(matrix::MatrixEvent::TimelineInitFinished));
 
     assert_eq!(
-        app.scroll_main.pending_jump,
+        app.main_scroll.tracker.pending_jump,
         Some(recent_id.clone()),
         "background reset before user scroll must re-arm pending_jump instead of staying at 0.0"
     );
@@ -2193,9 +2161,9 @@ fn test_recent_message_jump_reanchors_when_past_messages_prepend_or_reset() {
         rows: vec![(format!("tl|e:{recent_id}"), 1800.0)],
     });
     assert!(
-        (app.last_timeline_offset - 1400.0).abs() < f32::EPSILON,
+        (app.main_scroll.last_offset - 1400.0).abs() < f32::EPSILON,
         "expected viewport scrolled down to recent message (1400.0), got {}",
-        app.last_timeline_offset
+        app.main_scroll.last_offset
     );
 
     // Async OG preview load schedules a re-anchor while jump lock is still active:
@@ -2211,8 +2179,11 @@ fn test_recent_message_jump_reanchors_when_past_messages_prepend_or_reset() {
             image: None,
         }),
     ));
-    assert_eq!(app.scroll_main.pending_jump, Some(recent_id.clone()));
-    assert!(app.scroll_main.delayed_scheduled);
+    assert_eq!(
+        app.main_scroll.tracker.pending_jump,
+        Some(recent_id.clone())
+    );
+    assert!(app.main_scroll.tracker.delayed_scheduled);
 
     let gen3 = app.scroll_generation;
     let _ = app.update(Message::TimelineMeasured {
@@ -2223,14 +2194,14 @@ fn test_recent_message_jump_reanchors_when_past_messages_prepend_or_reset() {
         content_height: 2200.0,
         rows: vec![(format!("tl|e:{recent_id}"), 2000.0)],
     });
-    assert!((app.last_timeline_offset - 1600.0).abs() < f32::EPSILON);
+    assert!((app.main_scroll.last_offset - 1600.0).abs() < f32::EPSILON);
 
     // Once the user scrolls manually (e.g. PageUp shortcut), jump lock releases.
     app.user_id = Some("@me:example.com".to_string());
     let _ = app.update(Message::ShortcutTriggered(
         crate::constellation::keybind::ShortcutAction::ScrollUp,
     ));
-    assert!(app.scroll_main.keep_jump_centered.is_none());
+    assert!(app.main_scroll.tracker.keep_jump_centered.is_none());
 }
 
 /// `GlobalMessageSearchResults` honours the generation guard: a result
@@ -2506,46 +2477,51 @@ fn measured(is_thread: bool, rows: Vec<(&str, f32)>) -> Message {
 #[test]
 fn test_scroll_reflow_restores_against_fresh_measurement() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
-    app.last_viewport_height = 200.0;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
+    app.main_scroll.last_viewport_height = 200.0;
     // Pre-reflow snapshot: viewport top sits 50px into row b at width 600.
-    app.scroll_main.store(
+    app.main_scroll.tracker.store(
         vec![("tl|a".to_string(), 0.0), ("tl|b".to_string(), 400.0)],
         800.0,
         600.0,
     );
-    app.last_timeline_offset = 450.0;
+    app.main_scroll.last_offset = 450.0;
     // The reflow event observed the new layout the measurement reports.
-    app.scroll_main.note_observed(600.0, 1000.0);
-    app.scroll_main.pending_reflow =
-        crate::constellation::scroll::plan_reflow(450.0, &app.scroll_main.children, 800.0, 1200.0);
+    app.main_scroll.tracker.note_observed(600.0, 1000.0);
+    app.main_scroll.tracker.pending_reflow = crate::constellation::scroll::plan_reflow(
+        450.0,
+        &app.main_scroll.tracker.children,
+        800.0,
+        1200.0,
+    );
 
     let _ = app.handle_update(measured(false, vec![("tl|a", 0.0), ("tl|b", 520.0)]));
 
-    assert!(app.scroll_main.pending_reflow.is_none());
-    assert!(!app.needs_layout_scroll_restoration);
+    assert!(app.main_scroll.tracker.pending_reflow.is_none());
+    assert!(!app.main_scroll.needs_layout_restoration);
     // Row b now starts at 520; the same 50px intra-row position applies.
-    assert!(!app.is_timeline_at_bottom);
+    assert!(!app.main_scroll.is_at_bottom);
     // The fresh snapshot replaced the stale one.
-    assert!((app.scroll_main.children_content_height - 1000.0).abs() < f32::EPSILON);
+    assert!((app.main_scroll.tracker.children_content_height - 1000.0).abs() < f32::EPSILON);
 }
 
 #[test]
 fn test_scroll_stale_measurement_is_re_requested() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
     // Observed geometry is the pre-reflow one; a measurement claiming the
     // new dims must be rejected and re-requested.
-    app.scroll_main.note_observed(600.0, 800.0);
-    app.scroll_main.pending_reflow = Some(crate::constellation::scroll::PendingReflow::Ratio(0.5));
+    app.main_scroll.tracker.note_observed(600.0, 800.0);
+    app.main_scroll.tracker.pending_reflow =
+        Some(crate::constellation::scroll::PendingReflow::Ratio(0.5));
 
     let _ = app.handle_update(measured(false, vec![("tl|a", 0.0), ("tl|b", 400.0)]));
 
-    assert!(app.scroll_main.pending_reflow.is_some());
-    assert_eq!(app.scroll_main.reflow_attempts, 1);
-    assert!(app.scroll_main.measure_pending);
+    assert!(app.main_scroll.tracker.pending_reflow.is_some());
+    assert_eq!(app.main_scroll.tracker.reflow_attempts, 1);
+    assert!(app.main_scroll.tracker.measure_pending);
 }
 
 #[test]
@@ -2554,16 +2530,16 @@ fn test_scroll_room_memory_roundtrip() {
     let room_b: std::sync::Arc<str> = std::sync::Arc::from("!roomb:example.com");
 
     let _ = app.update(Message::RoomSelected(room_a.clone()));
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
     // Mid-history position with measured geometry.
-    app.scroll_main.store(
+    app.main_scroll.tracker.store(
         vec![("tl|x".to_string(), 0.0), ("tl|y".to_string(), 400.0)],
         1000.0,
         600.0,
     );
-    app.last_timeline_offset = 420.0;
-    app.last_content_height = 1000.0;
+    app.main_scroll.last_offset = 420.0;
+    app.main_scroll.last_content_height = 1000.0;
 
     // Leaving for room B memorizes A's anchor and clears live state.
     let _ = app.update(Message::RoomSelected(room_b));
@@ -2577,7 +2553,7 @@ fn test_scroll_room_memory_roundtrip() {
     assert!(app.pending_room_restore.is_some());
     assert!(app.needs_initial_scroll);
 
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
     for i in 0..4 {
         app.timeline_items.push_back(crate::ConstellationItem::mock(
             "Sender",
@@ -2588,7 +2564,7 @@ fn test_scroll_room_memory_roundtrip() {
     }
     let _task = app.check_and_perform_initial_scroll();
     assert!(!app.needs_initial_scroll);
-    assert!(app.scroll_main.measure_pending);
+    assert!(app.main_scroll.tracker.measure_pending);
 
     // The measured tree places y at 350 with the same intra-row offset.
     let generation = app.scroll_generation;
@@ -2603,13 +2579,13 @@ fn test_scroll_room_memory_roundtrip() {
     let _ = app.handle_update(restore_msg);
     assert!(app.pending_room_restore.is_none());
     // 420 was 20px into row y (400); y now sits at 350 → target 370.
-    assert!((app.last_timeline_offset - 370.0).abs() < f32::EPSILON);
+    assert!((app.main_scroll.last_offset - 370.0).abs() < f32::EPSILON);
 }
 
 #[test]
 fn test_scroll_measured_for_old_generation_is_dropped() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
     let current = app.scroll_generation;
 
     let msg = Message::TimelineMeasured {
@@ -2621,17 +2597,17 @@ fn test_scroll_measured_for_old_generation_is_dropped() {
         rows: vec![("tl|a".to_string(), 0.0)],
     };
     let _ = app.handle_update(msg);
-    assert!(app.scroll_main.children.is_empty());
+    assert!(app.main_scroll.tracker.children.is_empty());
 }
 
 #[test]
 fn test_space_switcher_toggle_arms_scroll_restoration() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
-    app.last_timeline_offset = 420.0;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
+    app.main_scroll.last_offset = 420.0;
     // Measured geometry so the anchor can be decoded.
-    app.scroll_main.store(
+    app.main_scroll.tracker.store(
         vec![("tl|x".to_string(), 0.0), ("tl|y".to_string(), 400.0)],
         1000.0,
         600.0,
@@ -2642,42 +2618,43 @@ fn test_space_switcher_toggle_arms_scroll_restoration() {
     // Toggling remounts the chat pane; the anchored restore must be armed
     // immediately and resolved by the deferred measurement.
     let _ = app.handle_update(Message::ShortcutTriggered(action));
-    assert!(app.needs_layout_scroll_restoration);
-    assert!(app.needs_threaded_layout_scroll_restoration);
-    assert!(app.scroll_main.expect_relayout);
-    assert!(app.scroll_main.delayed_scheduled);
-    assert!(app.scroll_main.pending_reflow.is_some());
+    assert!(app.main_scroll.needs_layout_restoration);
+    assert!(app.thread_scroll.needs_layout_restoration);
+    assert!(app.main_scroll.tracker.expect_relayout);
+    assert!(app.main_scroll.tracker.delayed_scheduled);
+    assert!(app.main_scroll.tracker.pending_reflow.is_some());
 
     // Once the deadline passes, the restore tick fires the measurement.
-    app.scroll_main.measure_deadline =
+    app.main_scroll.tracker.measure_deadline =
         Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
     let _ = app.handle_update(Message::RestoreTick);
-    assert!(!app.scroll_main.delayed_scheduled);
-    assert!(app.scroll_main.measure_pending);
+    assert!(!app.main_scroll.tracker.delayed_scheduled);
+    assert!(app.main_scroll.tracker.measure_pending);
 }
 
 #[test]
 fn test_measured_honors_expect_relayout_despite_stale_observed() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
-    app.is_timeline_at_bottom = false;
-    app.last_viewport_height = 200.0;
+    app.main_scroll.is_initialized = true;
+    app.main_scroll.is_at_bottom = false;
+    app.main_scroll.last_viewport_height = 200.0;
     // Pre-toggle snapshot: viewport top 20px into row y.
-    app.scroll_main.store(
+    app.main_scroll.tracker.store(
         vec![("tl|x".to_string(), 0.0), ("tl|y".to_string(), 400.0)],
         1000.0,
         600.0,
     );
-    app.last_timeline_offset = 420.0;
+    app.main_scroll.last_offset = 420.0;
     // Toggle remounted the pane: offset physically reset to 0, observed dims
     // are still pre-toggle (no on_scroll fired), but the next measurement is
     // trusted.
-    app.scroll_main.expect_relayout = true;
-    app.scroll_main.pending_reflow = Some(crate::constellation::scroll::PendingReflow::Anchor {
-        key: "tl|y".to_string(),
-        intra_y: 20.0,
-        fallback_ratio: 0.42,
-    });
+    app.main_scroll.tracker.expect_relayout = true;
+    app.main_scroll.tracker.pending_reflow =
+        Some(crate::constellation::scroll::PendingReflow::Anchor {
+            key: "tl|y".to_string(),
+            intra_y: 20.0,
+            fallback_ratio: 0.42,
+        });
 
     let msg = Message::TimelineMeasured {
         is_thread: false,
@@ -2690,34 +2667,34 @@ fn test_measured_honors_expect_relayout_despite_stale_observed() {
     let _ = app.handle_update(msg);
 
     // Applied despite stale observed dims: 350 + 20 intra = 370.
-    assert!((app.last_timeline_offset - 370.0).abs() < f32::EPSILON);
-    assert!(!app.scroll_main.expect_relayout);
-    assert!(app.scroll_main.pending_reflow.is_none());
+    assert!((app.main_scroll.last_offset - 370.0).abs() < f32::EPSILON);
+    assert!(!app.main_scroll.tracker.expect_relayout);
+    assert!(app.main_scroll.tracker.pending_reflow.is_none());
 }
 
 #[test]
 fn test_measured_resnaps_end_after_at_bottom_remount() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_initialized = true;
+    app.main_scroll.is_initialized = true;
     // Parked at the bottom of the loaded window when the toggle fired.
-    app.is_timeline_at_bottom = true;
+    app.main_scroll.is_at_bottom = true;
 
     let _ = app.handle_update(Message::ShortcutTriggered(
         crate::constellation::keybind::ShortcutAction::ToggleSpaceSwitcher,
     ));
-    assert!(app.scroll_main.end_snap_scheduled);
+    assert!(app.main_scroll.tracker.end_snap_scheduled);
 
     // The restore tick fires the end snap once its deadline passes.
-    app.scroll_main.end_snap_deadline =
+    app.main_scroll.tracker.end_snap_deadline =
         Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
     let _ = app.handle_update(Message::RestoreTick);
-    assert!(!app.scroll_main.end_snap_scheduled);
+    assert!(!app.main_scroll.tracker.end_snap_scheduled);
 }
 
 #[test]
 fn test_close_image_arms_scroll_restoration() {
     let (mut app, _room) = setup_scroll_test_app();
-    app.is_timeline_at_bottom = false;
+    app.main_scroll.is_at_bottom = false;
     app.fullscreen_image = Some(cosmic::iced::widget::image::Handle::from_bytes(vec![
         0u8, 1, 2, 3,
     ]));
@@ -2725,8 +2702,8 @@ fn test_close_image_arms_scroll_restoration() {
     let _ = app.update(Message::CloseImage);
 
     assert!(app.fullscreen_image.is_none());
-    assert!(app.needs_layout_scroll_restoration);
-    assert!(app.needs_threaded_layout_scroll_restoration);
+    assert!(app.main_scroll.needs_layout_restoration);
+    assert!(app.thread_scroll.needs_layout_restoration);
 }
 
 #[test]
@@ -4328,7 +4305,7 @@ fn test_update_search_suggestions_rooms() {
 #[test]
 fn test_update_search_suggestions_members() {
     let mut app = create_dummy_constellation();
-    app.room_members.push(matrix::RoomMemberInfo {
+    app.panels.room_members.push(matrix::RoomMemberInfo {
         user_id: "@alice:matrix.org".to_string(),
         display_name: Some("Alice".to_string()),
         avatar_url: None,
@@ -4514,26 +4491,29 @@ fn test_handle_start_reply() {
     app.timeline_items.push_back(item.clone());
 
     let _ = app.handle_start_reply(matrix::TimelineEventItemId::TransactionId("tx1".into()));
-    assert!(app.replying_to.is_some());
-    assert_eq!(app.replying_to.as_ref().unwrap().sender_name, "sender");
+    assert!(app.composer.replying_to.is_some());
+    assert_eq!(
+        app.composer.replying_to.as_ref().unwrap().sender_name,
+        "sender"
+    );
 
     let _ = app.handle_start_reply(matrix::TimelineEventItemId::TransactionId(
         "nonexistent".into(),
     ));
-    assert!(app.replying_to.is_none());
+    assert!(app.composer.replying_to.is_none());
 }
 
 #[test]
 fn test_handle_start_edit_and_cancel() {
     let mut app = create_dummy_constellation();
-    app.composer_content = cosmic::widget::text_editor::Content::with_text("Editing draft");
+    app.composer.content = cosmic::widget::text_editor::Content::with_text("Editing draft");
     let mut item = crate::ConstellationItem::mock("sender", "Editable Message", "2", false);
     item.item_id = Some(matrix::TimelineEventItemId::TransactionId("tx2".into()));
-    app.editing_item = Some(item);
+    app.composer.editing_item = Some(item);
 
     let _ = app.handle_cancel_edit();
-    assert!(app.editing_item.is_none());
-    assert!(app.composer_content.text().is_empty());
+    assert!(app.composer.editing_item.is_none());
+    assert!(app.composer.content.text().is_empty());
 }
 
 #[test]

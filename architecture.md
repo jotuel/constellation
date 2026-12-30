@@ -45,11 +45,11 @@ parent: constellation-goal
 ```
 
 - **`src/main.rs`**: Application entry point. Installs crypto providers, initializes Fluent localization, checks single-instance DBus lock, handles headless notification relaunch (`--notify`), and boots `cosmic::app::run::<Constellation>`.
-- **`src/constellation/`**: Coordinates the root Elm loop (`app.rs`), maintains global state (`state.rs`), handles messages (`mod.rs`), subscribes to asynchronous streams (`subscriptions.rs`), and dispatches shortcuts (`keybind.rs`).
-- **`src/view/`**: Pure render functions for the application shell, chat timeline, switcher sidebar, login dialogs, verification cards, and about view. Consumes state and emits `Message`.
-- **`src/matrix/`**: Wraps `matrix-rust-sdk`. Owns client authentication, session encryption, room list sync, timeline events, media uploads, calls, and search.
-- **`src/settings/`**: Modular sub-MVU components for user, room, space, and application settings hosted in the COSMIC context drawer.
-- **`src/utils/`**: Foundational helpers: Fluent i18n (`i18n.rs`), DBus session IPC (`ipc.rs`), item wrappers (`item.rs`), OpenGraph scraping (`og.rs`), Matrix permalink parsing (`permalink.rs`), and markdown previews (`preview.rs`).
+- **`src/constellation/`**: Coordinates the root Elm loop (`app.rs`), maintains global state and cohesive sub-states (`mod.rs`: `LoginState`, `ComposerState`, `SidePanelsState`), anchored scroll tracking (`scroll.rs`: `TimelineScrollState`, `ScrollTracker`), session persistence (`session_state.rs`), domain message handlers (`handlers/`, including `handlers/timeline/`), subscriptions (`subscriptions.rs`), and keyboard shortcuts (`keybind.rs`).
+- **`src/view/`**: Pure render functions for the application shell (`app.rs`), chat (`chat/` submodules: `timeline`, `items`, `emoji_picker`, `header`, `composer`, `search`, `panels`), switcher sidebar (`switcher.rs`), login dialogs (`login.rs`), verification cards (`verification.rs`), and about view (`about.rs`). Consumes state and emits `Message`.
+- **`src/matrix/`**: Wraps `matrix-rust-sdk` across focused modules (`auth.rs`, `calls.rs`, `image_pack.rs`, `messaging.rs`, `search.rs`, `spaces.rs`, `sync_room_data.rs`, `timeline_state.rs`). Owns client authentication, session encryption, room list sync, timeline events, media uploads, calls, and search.
+- **`src/settings/`**: Modular sub-MVU components for user, room, space, shortcut, and application settings hosted in the COSMIC context drawer.
+- **`src/utils/`**: Foundational helpers: bounded FIFO caches (`cache.rs`), Fluent i18n (`i18n.rs`), DBus session IPC (`ipc.rs`), item wrappers (`item.rs`), homeserver-first URL previews with SSRF/size-bounded direct fallback (`og.rs`), Matrix permalink parsing (`permalink.rs`), structured search query parsing (`search_query.rs`), and markdown previews (`preview.rs`).
 
 ## Key Decisions
 
@@ -69,7 +69,7 @@ The desktop handler registers the `x-scheme-handler/fi.joonastuomi.constellation
 Constellation links against `mimalloc` as the global allocator (`#[global_allocator] static GLOBAL: MiMalloc = MiMalloc;`). This mitigates memory fragmentation and overhead under sustained high-throughput timeline event ingestion and image decoding.
 
 ### Linker Optimization for Low-Memory Systems
-`.cargo/config.toml` passes `-Wl,--no-keep-memory` to the linker, relieving virtual address space and memory pressure during release link-time optimization (LTO).
+`.cargo/config.toml` passes `-Wl,--no-keep-memory` to the linker and sets `[profile.dev.package."*"] debug = 0`, relieving virtual address space and memory pressure during both release LTO and dev/test linking while keeping full debuginfo for `constellation` itself.
 
 ## Invariants
 
@@ -77,3 +77,4 @@ Constellation links against `mimalloc` as the global allocator (`#[global_alloca
 - **Semantic Palette Theming**: Hardcoded RGB/HEX color literals in UI layouts are prohibited. All widgets must derive styling from `theme.palette` tokens to guarantee legibility across light and dark modes.
 - **Mandatory Fluent Strings**: No hardcoded English strings may be displayed in user-facing UI. All text must use the `fl!` macro linked to `res/i18n/<lang>/constellation.ftl`.
 - **Keyring & SQLite Store Coherence**: When the Secret Service keyring entry is reset or invalidated, corresponding SQLite cache and search directories must be invalidated to prevent decryption MAC failures.
+- **Bounded Caches & Safe Previews**: In-memory UI caches (`media_cache`, `og_cache`) are strictly capacity-bounded via `BoundedCache`, and direct URL preview fallbacks enforce streaming byte caps and block non-public/local network targets.
