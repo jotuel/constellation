@@ -143,17 +143,15 @@ impl Application for Constellation {
         (app, Task::batch(tasks))
     }
 
-    fn context_drawer(
-        &self,
-    ) -> Option<cosmic::app::context_drawer::ContextDrawer<'_, Self::Message>> {
+    fn context_drawer(&self) -> cosmic::widget::ContextDrawer<'_, Self::Message> {
         if let Some(panel) = self.settings_stack.last() {
-            Some(self.context_drawer_for_settings(panel))
+            self.context_drawer_for_settings(panel)
         } else if self.creating_room || self.creating_space {
-            Some(self.context_drawer_for_creation())
+            self.context_drawer_for_creation()
         } else if self.open_link_dialog.is_some() {
-            Some(self.context_drawer_for_open_link())
+            self.context_drawer_for_open_link()
         } else {
-            None
+            cosmic::widget::context_drawer_disabled()
         }
     }
 
@@ -332,15 +330,16 @@ impl Constellation {
     fn context_drawer_for_settings(
         &self,
         panel: &SettingsPanel,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
+    ) -> cosmic::widget::ContextDrawer<'_, Message> {
         let mut drawer = match panel {
-            SettingsPanel::About => cosmic::app::context_drawer::about(
-                &crate::view::about::ABOUT,
-                |url| Message::OpenUrl(url.to_string()),
+            SettingsPanel::About => cosmic::widget::context_drawer(
+                cosmic::widget::about(&crate::view::about::ABOUT, |url| {
+                    Message::OpenUrl(url.to_string())
+                }),
                 Message::CloseSettings,
             )
             .title(panel.title()),
-            _ => cosmic::app::context_drawer::context_drawer(
+            _ => cosmic::widget::context_drawer(
                 self.view_settings_panel(panel),
                 Message::CloseSettings,
             )
@@ -358,9 +357,7 @@ impl Constellation {
         drawer
     }
 
-    fn context_drawer_for_creation(
-        &self,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
+    fn context_drawer_for_creation(&self) -> cosmic::widget::ContextDrawer<'_, Message> {
         let title = if self.creating_room {
             crate::fl!("create-room")
         } else {
@@ -371,17 +368,12 @@ impl Constellation {
         } else {
             Message::ToggleCreateSpace
         };
-        cosmic::app::context_drawer::context_drawer(self.view_create_form(), close_msg).title(title)
+        cosmic::widget::context_drawer(self.view_create_form(), close_msg).title(title)
     }
 
-    fn context_drawer_for_open_link(
-        &self,
-    ) -> cosmic::app::context_drawer::ContextDrawer<'_, Message> {
-        cosmic::app::context_drawer::context_drawer(
-            self.view_open_link_form(),
-            Message::ToggleOpenLink,
-        )
-        .title(crate::fl!("open-link-dialog-title"))
+    fn context_drawer_for_open_link(&self) -> cosmic::widget::ContextDrawer<'_, Message> {
+        cosmic::widget::context_drawer(self.view_open_link_form(), Message::ToggleOpenLink)
+            .title(crate::fl!("open-link-dialog-title"))
     }
 
     pub fn matrix(&self) -> Option<&matrix::MatrixEngine> {

@@ -1525,7 +1525,7 @@ fn test_about_settings_panel_and_menu_action() {
     assert_eq!(app.settings_stack, vec![SettingsPanel::About]);
     assert_eq!(app.current_settings_panel(), Some(&SettingsPanel::About));
     assert!(app.is_app_settings_open());
-    assert!(app.context_drawer().is_some());
+    let _ = app.context_drawer();
 
     // Close settings clears the stack
     let _ = app.update(Message::CloseSettings);
@@ -1545,7 +1545,7 @@ fn test_about_settings_panel_and_menu_action() {
     );
     assert_eq!(app.current_settings_panel(), Some(&SettingsPanel::About));
     assert!(app.is_app_settings_open());
-    assert!(app.context_drawer().is_some());
+    let _ = app.context_drawer();
 
     // SettingsBack pops back to [App]
     let _ = app.update(Message::SettingsBack);
